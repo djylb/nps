@@ -27,6 +27,9 @@ type SystemInfo struct {
 	CanUpdate bool
 	// UpdateAvailable tells that a newer release is known already.
 	UpdateAvailable bool
+	// ShapingConfigured tells that a shaping source is configured; the pages
+	// show nothing about shaping otherwise.
+	ShapingConfigured bool
 }
 
 type BridgeTransport struct {
@@ -101,10 +104,11 @@ func (s DefaultSystemService) canUpdate() bool {
 
 func (s DefaultSystemService) Info() SystemInfo {
 	return SystemInfo{
-		Version:         server.GetVersion(),
-		Year:            server.GetCurrentYear(),
-		CanUpdate:       s.canUpdate(),
-		UpdateAvailable: s.canUpdate() && install.UpdateAvailable(),
+		Version:           server.GetVersion(),
+		Year:              server.GetCurrentYear(),
+		CanUpdate:         s.canUpdate(),
+		UpdateAvailable:   s.canUpdate() && install.UpdateAvailable(),
+		ShapingConfigured: s.Runtime != nil && s.Runtime.ShapingConfigured(),
 	}
 }
 

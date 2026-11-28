@@ -93,7 +93,7 @@ wget -qO- https://fastly.jsdelivr.net/gh/djylb/nps@master/install.sh | sudo sh -
 | Linux | ARM64 | `linux_arm64` |
 | Linux | ARMv5 / v6 / v7 | `linux_arm_v5`、`linux_arm_v6`、`linux_arm_v7` |
 | macOS | Intel / Apple 芯片 | `darwin_amd64`、`darwin_arm64` |
-| FreeBSD | x86_64 / x86 / ARM | `freebsd_amd64`、`freebsd_386`、`freebsd_arm` |
+| FreeBSD | x86_64 / x86 / ARM64 / ARM | `freebsd_amd64`、`freebsd_386`、`freebsd_arm64`、`freebsd_arm` |
 
 其他架构（MIPS、RISC-V、LoongArch 等）见[发布页](https://github.com/djylb/nps/releases/latest)。
 

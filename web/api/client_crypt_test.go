@@ -60,3 +60,23 @@ func TestClientCryptDefaults(t *testing.T) {
 }
 
 func ptr(v bool) *bool { return &v }
+
+// An edit without shaping (the page leaves the switch out when no shaping
+// source is configured) carries none, so the stored setting stays.
+func TestClientEditShapingOptional(t *testing.T) {
+	s := &cryptClients{}
+	app := &App{Services: webservice.Services{Clients: s}}
+	for _, tc := range []struct {
+		shaping string
+		want    *bool
+	}{{"", nil}, {"0", ptr(false)}, {"1", ptr(true)}} {
+		values := map[string]string{"id": "1"}
+		if tc.shaping != "" {
+			values["shaping"] = tc.shaping
+		}
+		app.EditClient(cryptContext{values: values})
+		if (s.edited.Shaping == nil) != (tc.want == nil) || tc.want != nil && *s.edited.Shaping != *tc.want {
+			t.Fatalf("shaping=%q: edit %v", tc.shaping, s.edited.Shaping)
+		}
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -98,7 +99,7 @@ func main() {
 	if cp := strings.TrimSpace(*confPath); cp != "" {
 		if servercfg.IsSupportedConfigPath(cp) {
 			servercfg.SetPreferredPath(cp)
-			runenv.ConfPath = filepath.Dir(cp)
+			runenv.ConfPath = runDirOf(cp)
 		} else {
 			runenv.ConfPath = cp
 		}
@@ -190,7 +191,7 @@ func main() {
 		Output: cfg.Log.Type, Format: cfg.Log.Format, Level: cfg.Log.Level,
 		Path: logPath, Security: cfg.Log.Security, Dir: runenv.GetRunPath(),
 		MaxSize: cfg.Log.MaxSize, MaxFiles: cfg.Log.MaxFiles, MaxDays: cfg.Log.MaxDays, Compress: cfg.Log.Compress, Memory: cfg.Log.Memory, Secrets: cfg.Log.Secrets, Instance: cfg.Log.Instance,
-		Service: len(os.Args) > 1 && os.Args[1] == "service",
+		Service: hasServiceArg(args),
 	}
 	if err := logsetup.Apply(logOpts); err != nil {
 		_, _ = fmt.Fprintln(os.Stderr, "log:", err)
@@ -250,6 +251,23 @@ func main() {
 		}
 	}
 	_ = s.Run()
+}
+
+// runDirOf returns the run directory for the config file cp: the directory
+// that holds it, or the one above when that is named conf, as in a release
+// package, whose layout is <run directory>/conf/nps.conf.
+func runDirOf(cp string) string {
+	dir := filepath.Dir(cp)
+	if filepath.Base(dir) == "conf" {
+		return filepath.Dir(dir)
+	}
+	return dir
+}
+
+// hasServiceArg reports whether the positional arguments left after flag
+// parsing name the service command, wherever it stands among the flags.
+func hasServiceArg(args []string) bool {
+	return slices.Contains(args, "service")
 }
 
 // knownCommand reports whether cmd is a command of nps. No command and

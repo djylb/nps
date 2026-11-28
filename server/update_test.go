@@ -12,6 +12,7 @@ import (
 	"github.com/djylb/nps/lib/conn"
 	"github.com/djylb/nps/lib/file"
 	"github.com/djylb/nps/lib/model"
+	"github.com/djylb/shapebundle"
 )
 
 // updateServer is a server holding client 1, connected through one npc of
@@ -109,5 +110,22 @@ func TestClientShapedListing(t *testing.T) {
 	}
 	if s.clientShaped(&model.Client{Id: 1, Cnf: &model.Config{}}) != nil {
 		t.Fatal("stats of a client without shaping")
+	}
+}
+
+// The pages show shaping only with a shaping source configured.
+func TestShapingConfigured(t *testing.T) {
+	s := &Server{}
+	if s.ShapingConfigured() {
+		t.Fatal("configured without a source")
+	}
+	s.shaping = func() (string, shapebundle.Status) { return "file", shapebundle.Status{} }
+	if !s.ShapingConfigured() {
+		t.Fatal("not configured with a source")
+	}
+	data := map[string]any{}
+	s.dashShaping(data)
+	if _, ok := data["shaping"]; !ok {
+		t.Fatal("the dashboard has no shaping state with a source")
 	}
 }

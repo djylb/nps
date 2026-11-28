@@ -92,6 +92,8 @@ func TestNPCRules(t *testing.T) {
 		{"stun_addr", []string{"-stun_addr", "stun.example:3478"}, "tcp", nil, "p2p_stun_servers"},
 		{"p2p_type", []string{"-p2p_type=kcp"}, "tcp", nil, "no longer has an effect"},
 		{"log_daily", []string{"-log_daily", "true"}, "tcp", nil, "no longer has an effect"},
+		{"disconnect_timeout", []string{"-disconnect_timeout", "40", "install"}, "tcp", []string{"install"}, "silent connection"},
+		{"p2p_timeout", []string{"--p2p_timeout=7"}, "tcp", nil, "no longer has an effect"},
 		{"unknown", []string{"-gone", "x"}, "tcp", nil, "unknown argument \"-gone x\" ignored"},
 	} {
 		fs, _, _, connType, _ := npcFlags()

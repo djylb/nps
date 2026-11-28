@@ -355,10 +355,15 @@ func intStringOrEmpty(value int) string {
 	return strconv.Itoa(value)
 }
 
+// ShapingConfigured reports whether a shaping source (shaping_url or
+// shaping_file) is configured. The web shows nothing about shaping without
+// one: this is the one answer, for the dashboard and the pages alike.
+func (s *Server) ShapingConfigured() bool { return s.shaping != nil }
+
 // dashShaping puts the state of the shaping source in data, when there is
 // one: times in Unix seconds, 0 for none.
 func (s *Server) dashShaping(data map[string]any) {
-	if s.shaping == nil {
+	if !s.ShapingConfigured() {
 		return
 	}
 	kind, st := s.shaping()

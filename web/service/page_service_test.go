@@ -102,3 +102,22 @@ func TestManagementPageDataCarriesFeatureSwitches(t *testing.T) {
 		}
 	}
 }
+
+// The pages show shaping only when the server has a shaping source.
+func TestManagementPageDataShapingEnabled(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		data := managementPageData(stubSystemService{info: SystemInfo{ShapingConfigured: on}}, PageBuildInput{Config: &servercfg.Snapshot{}})
+		if got := data["shaping_enabled"]; got != on {
+			t.Errorf("shaping_enabled = %v, want %v", got, on)
+		}
+	}
+}
+
+func TestSystemInfoShapingFollowsRuntime(t *testing.T) {
+	if (DefaultSystemService{}).Info().ShapingConfigured {
+		t.Error("no runtime: shaping configured")
+	}
+	if (DefaultSystemService{Runtime: stubRuntime{}}).Info().ShapingConfigured {
+		t.Error("runtime without a source: shaping configured")
+	}
+}

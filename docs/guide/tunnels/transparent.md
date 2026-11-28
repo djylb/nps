@@ -11,9 +11,9 @@
 | 系统 | 导流方式 | 权限 |
 | --- | --- | --- |
 | Linux | `iptables` 的 `REDIRECT` | 普通权限即可 |
-| Linux | `TPROXY` | root 或 `CAP_NET_ADMIN`；权限不足时退回普通监听并在日志里告警，此时 `TPROXY` 规则到达不了它，`REDIRECT` 不受影响 |
+| Linux | `TPROXY` | root 或 `CAP_NET_ADMIN` |
 | macOS | `pf` 的 `rdr` | 取原始目标地址需要 root |
-| FreeBSD | `pf` 的 `rdr` | 普通监听即可，权限足够时会设置透明选项 |
+| FreeBSD | `pf` 的 `rdr` | 普通权限即可 |
 | Windows 等其他系统 | 不支持 | 启动时直接报错 |
 
 网页“启动命令”页只在“系统”选 Linux 时提供“transparent”这个本地类型；其他系统要手写命令。npc 不会修改防火墙，规则需要自己配置。
@@ -49,7 +49,7 @@ iptables -t mangle -A PREROUTING -p tcp -d 192.168.0.0/16 -j TPROXY --on-port 20
 
 macOS、FreeBSD 用 `pf` 的 `rdr` 规则把流量导向同一个端口。
 
-**导流规则不要匹配到 npc 自己连接 nps 的流量**，否则会形成回环。
+导流规则不要匹配到 npc 自己连接 nps 的流量，否则会形成回环。
 
 ## 怎么验证
 
@@ -59,7 +59,7 @@ macOS、FreeBSD 用 `pf` 的 `rdr` 规则把流量导向同一个端口。
 curl -I http://192.168.1.10/
 ```
 
-应用不需要设置代理，直接得到内网机器的响应即可。直接连到监听端口的连接（没有经过导流规则）会被拒绝，这是正常的。
+应用不需要设置代理，直接得到内网机器的响应即可。透明代理只接受经导流规则转来的连接，不能直接连监听端口测试。
 
 ## 常见选项
 

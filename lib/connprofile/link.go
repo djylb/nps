@@ -277,20 +277,20 @@ func FormatLink(vkey, server, carrier, name string, common map[string]string) (s
 	}
 	var b, alts strings.Builder
 	q := make(url.Values)
-	auto := url.Values{}
-	autoAddr, autoPath := "", ""
-	for i, c := range cands {
-		typ, addr, path, params := candidateParts(c)
-		if c.Auto {
+	for i, g := range Groups(cands) {
+		typ, addr, path, params := candidateParts(g[0])
+		if g[0].Auto {
 			// The candidates of one type=auto address.
-			autoAddr = addr
-			if autoPath == "" && (c.Carrier == "wss" || c.HTTPCarrier()) {
-				autoPath = c.Path
+			typ, path, params = "auto", "", url.Values{}
+			for _, c := range g {
+				_, _, _, p := candidateParts(c)
+				if path == "" && (c.Carrier == "wss" || c.HTTPCarrier()) {
+					path = c.Path
+				}
+				for k, v := range p {
+					params[k] = v
+				}
 			}
-			for k, v := range params {
-				auto[k] = v
-			}
-			continue
 		}
 		if i == 0 {
 			b.WriteString(LinkScheme + user + "@" + addr + path)
@@ -302,11 +302,6 @@ func FormatLink(vkey, server, carrier, name string, common map[string]string) (s
 		if len(params) > 0 {
 			alts.WriteString("?" + strings.ReplaceAll(params.Encode(), "&", ";"))
 		}
-	}
-	if autoAddr != "" {
-		q = auto
-		q.Set("type", "auto")
-		b.WriteString(LinkScheme + user + "@" + autoAddr + autoPath)
 	}
 	for key, v := range common {
 		if n := commonNames[key]; n != "" {

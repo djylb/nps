@@ -34,7 +34,7 @@ docker run -d --restart=always --name nps --net=host \
 
 ## 2. 设置管理员密码
 
-发布包的 `nps.conf` 里管理员账号密码是空的，且 `web_require_password=true`：设置前任何人都登不进管理页，登录页会提示。**先在 `/opt/nps/nps.conf` 里设置 `web_username` 和 `web_password`**，再启动（或重启、重载）：
+默认的 `nps.conf` 里管理员账号密码是空的，且 `web_require_password=true`，设置前登不进管理页。在 `/opt/nps/nps.conf` 里设置 `web_username` 和 `web_password`：
 
 ```ini
 web_username=admin

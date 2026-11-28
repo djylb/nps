@@ -107,9 +107,6 @@ disconnect_timeout=30`
 	if c.Client.RateLimit != 1024 || c.Client.Flow.FlowLimit != 2048 || c.Client.MaxConn != 12 {
 		t.Fatalf("limit fields parse failed: %+v", c.Client)
 	}
-	if c.DisconnectTime != 30 {
-		t.Fatalf("disconnect parse failed: %+v", c)
-	}
 }
 
 func TestDealCommon_BoolCase(t *testing.T) {

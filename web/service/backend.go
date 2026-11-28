@@ -82,6 +82,8 @@ type Runtime interface {
 	// ReloadShaping fetches or reads the shaping bundle now and returns the
 	// state of its source for the dashboard.
 	ReloadShaping(context.Context) (map[string]any, error)
+	// ShapingConfigured reports whether a shaping source is configured.
+	ShapingConfigured() bool
 }
 
 type Backend struct {
@@ -347,6 +349,8 @@ func (offlineRuntime) RemoveHostCache(int) {}
 func (offlineRuntime) TunnelRunning(int) bool { return false }
 
 func (offlineRuntime) CanUpdateSelf() bool { return false }
+
+func (offlineRuntime) ShapingConfigured() bool { return false }
 
 func (offlineRuntime) ReloadShaping(context.Context) (map[string]any, error) {
 	return nil, ErrShapingUnavailable

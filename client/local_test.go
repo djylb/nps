@@ -311,9 +311,25 @@ func TestLocalServerBindRetry(t *testing.T) {
 	old := bindRetry
 	bindRetry = 20 * time.Millisecond
 	t.Cleanup(func() { bindRetry = old })
-	held, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	// A mixed listener binds TCP and UDP on its port: hold both, so that a
+	// test running at the same time cannot hold the UDP half while the TCP
+	// one is released below.
+	var held net.Listener
+	var heldUDP net.PacketConn
+	for range 32 {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pc, err := net.ListenPacket("udp", l.Addr().String())
+		if err == nil {
+			held, heldUDP = l, pc
+			break
+		}
+		_ = l.Close()
+	}
+	if held == nil {
+		t.Fatal("no port free for TCP and UDP")
 	}
 	port := held.Addr().(*net.TCPAddr).Port
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
@@ -338,6 +354,7 @@ func TestLocalServerBindRetry(t *testing.T) {
 		t.Fatalf("StartLocalServer() = %v, want retry", err)
 	}
 	_ = held.Close()
+	_ = heldUDP.Close()
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		c, err := net.DialTimeout("tcp", addr, time.Second)

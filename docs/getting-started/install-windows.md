@@ -37,7 +37,7 @@
 
 ## 安装客户端
 
-先在网页“客户端”页点开“启动命令”，把“系统”选成 PowerShell 或 cmd，“运行方式”选“安装为服务”，复制生成的命令运行。命令形如（网页生成的链接通常是 `type=auto`，还带路径和其他参数，以网页显示为准）：
+先在网页“客户端”页点开“启动命令”，把“系统”选成 PowerShell 或 Windows cmd，“运行方式”选“安装为服务”，复制生成的命令运行。命令形如（网页生成的链接通常是 `type=auto`，还带路径和其他参数，以网页显示为准）：
 
 ```powershell
 .\npc.exe install -launch="npc://YOUR_VKEY@203.0.113.10:8024?type=tls"
@@ -56,11 +56,11 @@
 
 ## Windows 7 系统更新与证书
 
-Windows 7 请先安装 **Service Pack 1（SP1）** 并补齐系统更新，再使用上面的 `old` 包：32 位系统选择 `windows_386_*_old`，64 位系统选择 `windows_amd64_*_old`。`old` 包专为 Windows 7 等旧系统提供，同样需要这些系统更新。建议优先使用仍受支持的 Windows 版本。
+Windows 7 请先安装 **Service Pack 1（SP1）** 并补齐系统更新，再使用上面的 `old` 包：32 位系统选择 `windows_386_*_old`，64 位系统选择 `windows_amd64_*_old`。
 
 ### 1. 程序打不开，提示 `fatal error: bcrypt.dll not found`
 
-补齐系统更新后程序可以启动。该提示不一定表示磁盘上真的没有 DLL：旧系统缺少安全 DLL 加载接口支持，也可能导致 Go 运行时加载系统库失败。
+补齐系统更新后程序即可启动。
 
 - 检查 **KB2533623** 或包含同等功能的后续更新。该更新为 Win7 提供 `LoadLibraryEx` 的 `LOAD_LIBRARY_SEARCH_*` 支持，参见 [Microsoft DLL 加载接口说明](https://learn.microsoft.com/zh-cn/windows/win32/api/libloaderapi/nf-libloaderapi-loadlibraryexa)。已安装替代更新时，无需强行重复安装旧补丁。
 - 更新基础系统时，按微软要求安装 **KB4490628（服务堆栈更新）**、**KB4474419（SHA-2 签名支持更新）**，按要求重启，然后继续安装适用更新。这两项用于支持后续更新和签名验证，不等同于根证书包，也不能替代 DLL 加载接口更新。参见 [Microsoft SHA-2 更新要求](https://support.microsoft.com/en-us/servicing/os/windows/2020/09/2019-sha-2-code-signing-support-requirement-for-windows-and-wsus)。
@@ -87,7 +87,7 @@ certutil -generateSSTFromWU roots.sst
 certutil -addstore Root root-ca.cer
 ```
 
-此命令未使用 `-user`，写入本地计算机存储区；参见 [Microsoft 导入根证书说明](https://learn.microsoft.com/en-us/troubleshoot/windows-server/certificates-and-public-key-infrastructure-pki/valid-root-ca-certificates-untrusted)。不要把服务端叶子证书或不明来源的证书包当作根 CA 导入。NPS/NPC 不内置 curl/Mozilla 根证书包，更新系统信任库后应重启 npc 服务再测试。
+此命令未使用 `-user`，写入本地计算机存储区；参见 [Microsoft 导入根证书说明](https://learn.microsoft.com/en-us/troubleshoot/windows-server/certificates-and-public-key-infrastructure-pki/valid-root-ca-certificates-untrusted)。不要把服务端叶子证书或不明来源的证书包当作根 CA 导入。npc 使用系统的根证书，更新后重启 npc 服务再测试。
 
 ### 3. 更新后的服务验证
 

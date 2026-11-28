@@ -34,7 +34,7 @@ func serviceFlags(t *testing.T, args ...string) *flag.FlagSet {
 	fs.String("target", "", "")
 	fs.String("log", "file", "")
 	fs.String("pprof", "", "")
-	fs.Int("disconnect_timeout", 30, "")
+	fs.Int("keepalive", 0, "")
 	fs.Bool("debug", true, "")
 	fs.StringArray("launch", nil, "")
 	fs.StringArrayP("local", "L", nil, "")
@@ -69,9 +69,9 @@ func resolveFile(t *testing.T, path string) []launch.Profile {
 func TestServiceArgumentsKeepConnectionOut(t *testing.T) {
 	dir, svc := installArgs(t, "", "--server=a.example:8024,b.example:8025", "-k", "k1,k2",
 		"--type=tcp,tls", "--proxy=socks5://u:p@127.0.0.1:1080", "--local_ip=10.0.0.1",
-		"--log=off", "--pprof=127.0.0.1:9999", "--disconnect_timeout=40", "install")
+		"--log=off", "--pprof=127.0.0.1:9999", "--keepalive=40", "install")
 	conn := filepath.Join(dir, serviceConnFile)
-	want := []string{"--launch=@" + conn, "--log=off", "--pprof=127.0.0.1:9999", "--disconnect_timeout=40", "-debug=false"}
+	want := []string{"--launch=@" + conn, "--log=off", "--pprof=127.0.0.1:9999", "--keepalive=40", "-debug=false"}
 	if !slices.Equal(svc, want) {
 		t.Fatalf("service args = %q, want %q", svc, want)
 	}

@@ -35,7 +35,7 @@ sudo kill -USR1 <pid>             # 前台运行或其他方式，<pid> 是 nps 
 - 每次重载在日志里写一条结果（事件 `config_applied` 或 `config_failed`，带 `file`、`keys`、`restart` 等字段），网页上直接列出“已生效”“需要重启”“失败”三组配置键，接口返回同样内容。
 - 配置文件读不出来或有语法错误时，什么都不变。
 - 某一项应用失败时（例如网页管理界面无法按新端口监听），整次重载撤销，已经应用的部分也会改回原样。
-- 哪些设置重载就生效、哪些要重启，见本页下方的[完整清单](/guide/server/operations.md?id=各项设置重载后的效果)。需要重启的设置会在重载结果里列出，不会被悄悄忽略。
+- 哪些设置重载就生效、哪些要重启，见[服务端配置](/reference/server-config.md)各表的“生效”列；需要重启的设置会在重载结果里列出。
 
 ## 更新 nps
 
@@ -89,7 +89,7 @@ Start-Service Nps
 启动网页管理时，nps 会在配置文件所在目录自动生成 `instance.key`，用 `instance_key_file` 可以改位置（相对路径以配置文件所在目录为准）。网页登录的 Cookie 签名和加密密钥由它派生，与管理员账号、密码、TOTP、API 密钥都无关；`admit_key` 没单独设置时也由它派生，重启后不变。
 
 - 以后重启、修改登录配置都不会更换它。**请备份**（见[备份与恢复](/guide/server/backup.md)）；Docker 部署要把它放在挂载的目录里；多个 nps 副本只有共享同一个文件才能互认 Cookie。
-- 在 Unix 上新建文件的权限是 `0600`。自定义目录必须事先存在且可写，并支持同目录原子硬链接，否则启动报错。
+- 在 Unix 上新建文件的权限是 `0600`。自定义目录必须事先存在且可写，否则启动报错。
 - 已有的密钥读不出来、格式或校验和错误时启动会失败，不会自动覆盖。删掉文件后下次启动会生成新的，原有的登录状态全部失效。
 - 它是敏感凭据，不要公开或提交到版本库。
 
@@ -109,35 +109,6 @@ allow_multi_ip=true
 ```
 
 **由服务端连接目标**：相当于在 nps 所在的机器上起一个 npc，把流量送回本机。设置 `allow_local_proxy=true`（普通用户还需要 `allow_user_local=true`），然后在隧道或域名上选择“由服务端连接目标”。例如本机网站在 `5000` 端口，添加域名并把目标设为 `127.0.0.1:5000`。
-
-## 各项设置重载后的效果
-
-下面按设置分组列出：重载后马上生效的，和必须重启 nps 才生效的。每个配置键只出现一次，已弃用的键也在其中。
-
-立即生效：
-
-- 日志级别与时间同步：`log_level`、`log_secrets`、`ntp_server`、`ntp_interval`
-- 统计与限制：`system_info_display`、`flow_limit_type`、`client_history_limit`
-- Webhook：`webhook_url`、`webhook_secret`、`webhook_timeout`、`webhook_retries`、`webhook_queue_size`、`webhook_report_interval`
-- Web 管理界面：`appname`、`web_base_url`、`head_custom_code`、`web_close_on_not_found`、`web_tunnel_port_range_max`、`instance_key_file`、`admit_key`、`ip_register_max_hours`、`http_proxy_access_port`、`https_proxy_access_port`
-- 账号与登录：`web_username`、`web_password`、`totp_secret`、`web_require_password`、`auth_key`、`auth_crypt_key`、`allow_x_real_ip`、`trusted_proxy_ips`、`allow_user_login`、`allow_user_register`、`allow_user_vkey_login`、`allow_user_change_username`
-- 用户功能开关：`allow_flow_limit`、`allow_rate_limit`、`allow_time_limit`、`allow_connection_num_limit`、`allow_multi_ip`、`allow_tunnel_num_limit`、`allow_user_local`
-- 登录防护：`open_captcha`、`force_pow`、`pow_bits`、`login_ban_time`、`login_ip_ban_time`、`login_user_ban_time`、`login_max_fail_times`、`login_max_body`、`login_max_skew`、`login_acl_mode`、`login_acl_rules`
-- 客户端连接地址的显示：`bridge_addr`、`bridge_show_path`、`bridge_tcp_show`、`bridge_tcp_show_ip`、`bridge_tcp_show_port`、`bridge_kcp_show`、`bridge_kcp_show_ip`、`bridge_kcp_show_port`、`bridge_quic_show`、`bridge_quic_show_ip`、`bridge_quic_show_port`、`bridge_tls_show`、`bridge_tls_show_ip`、`bridge_tls_show_port`、`bridge_ws_show`、`bridge_ws_show_ip`、`bridge_ws_show_port`、`bridge_wss_show`、`bridge_wss_show_ip`、`bridge_wss_show_port`、`bridge_quic_show_alpn`
-- 公共密钥与访客密钥：`public_vkey`、`visitor_vkey`（原密钥的连接随即断开）
-- 运行时读取的：`allow_local_proxy`、`http_add_origin_header`、`auth_time_window`（`allow_local_proxy` 只影响之后启动的隧道；`allow_local_proxy` 变更时点对点访问的授权失效，访问端重新授权）
-
-以下变更需要重启才生效，重载时列出：
-
-- 日志输出：`log`、`log_path`、`log_max_files`、`log_max_days`、`log_max_size`、`log_compress`、`log_format`、`security_log`、`log_memory`、`log_instance`、`access_log`、`access_log_format`
-- 进程：`timezone`、`dns_server`、`pprof_ip`、`pprof_port`、`geoip_path`、`geosite_path`、`acl_max_rules`、`flow_store_interval`
-- 客户端连接监听：`bridge_ip`、`bridge_host`、`bridge_path`、`bridge_port`、`mix_ip`、`mix_port`、`mix_plain`、`mix_legacy`、`client_max_pipes`、`session_idle_s`、`session_resume_timeout`、`session_max_lanes`、`session_max_services`、`bridge_trusted_ips`、`bridge_real_ip_header`、`shaping_url`、`shaping_token`、`shaping_pubkey`、`shaping_file`、`new_protocol_tls_alpn`、`new_protocol_quic_alpn`、`new_protocol_ws_paths`、`compress_max_window`、`compress_max_ratio`、`bridge_tcp_ip`、`bridge_tcp_port`、`bridge_kcp_ip`、`bridge_kcp_port`、`bridge_quic_ip`、`bridge_quic_port`、`bridge_tls_ip`、`bridge_tls_port`、`bridge_ws_ip`、`bridge_ws_port`、`bridge_wss_ip`、`bridge_wss_port`、`tls_bridge_port`、`bridge_type`、`tcp_enable`、`kcp_enable`、`quic_enable`、`tls_enable`、`ws_enable`、`wss_enable`
-- QUIC 传输：`quic_alpn`、`quic_keep_alive_period`、`quic_max_idle_timeout`、`quic_max_incoming_streams`
-- 客户端连接：`bridge_select_mode`、`bridge_cert_file`、`bridge_key_file`、`secure_mode`、`allow_ports`、`disconnect_timeout`、`mux_ping_interval`
-- 域名转发：`http_proxy_ip`、`http_proxy_port`、`https_proxy_port`、`http3_proxy_port`、`http_proxy_response_timeout`、`error_page`、`error_page_time_limit`、`error_page_flow_limit`、`error_always`、`fallback_404_file`、`bridge_http3`、`force_auto_ssl`、`x_nps_http_only`、`ssl_email`、`ssl_ca`、`ssl_path`、`ssl_zerossl_api`、`https_default_cert_file`、`https_default_key_file`、`ssl_cache_max`、`ssl_cache_reload`、`ssl_cache_idle`
-- P2P：`p2p_ip`、`p2p_port`、`p2p_stun_servers`、`p2p_enable_upnp_portmap`、`p2p_enable_pcp_portmap`、`p2p_enable_natpmp_portmap`、`p2p_portmap_lease_seconds`、`p2p_probe_timeout_ms`、`p2p_handshake_timeout_ms`、`p2p_transport_timeout_ms`
-- Web 管理界面监听：`web_ip`、`web_port`、`web_host`、`web_open_ssl`、`web_cert_file`、`web_key_file`
-- IP 登记页监听：`ip_register_ip`、`ip_register_port`、`ip_register_cert_file`、`ip_register_key_file`
 
 ## 停止和重启
 

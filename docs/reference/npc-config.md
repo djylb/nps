@@ -38,8 +38,9 @@ auto_reconnection=true
 | `dns_server` | 无 | 解析域名用的 DNS 服务器，覆盖 `-dns_server` |
 | `ntp_server` | 无 | NTP 服务器，覆盖 `-ntp_server` |
 | `ntp_interval` | 无 | 分钟，覆盖 `-ntp_interval` |
-| `disconnect_timeout` | 无 | 保留项，无需设置 |
+| `disconnect_timeout` | 无 | 已不起作用。写了不报错，npc 报一条警告后忽略；何时判定连接失效由服务端的 `disconnect_timeout` 决定 |
 | `pprof_addr` | 无 | PProf 调试地址 `ip:port` |
+| `role` | 无 | 连接的角色，`client`、`visitor` 或 `client,visitor`，见[连接的角色](/reference/npc-launch.md?id=连接的角色) |
 
 ### 连接的高级设置
 
@@ -126,7 +127,7 @@ target_addr=192.168.1.10:22
 | `dest_acl_mode` | 目标访问控制模式 |
 | `dest_acl_rules` | 目标访问控制规则，多条用逗号分隔 |
 | `proxy_protocol` | 向目标发送 Proxy Protocol |
-| `proxy_protocol_each` | `true` 时每个 UDP 包都带 PROXY 头（符合 PROXY v2 规范）；默认 `false`，只在首包带；只对 UDP 生效 |
+| `proxy_protocol_each` | `true` 时每个 UDP 包都带 PROXY 头，默认只在首包带。只对 UDP 生效 |
 | `multi_account` | 账号文件路径，文件里每行 `用户=密码` |
 | `max_conn` | 最大连接数 |
 | `upload_limit`、`download_limit` | 上传、下载限速 |

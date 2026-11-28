@@ -136,6 +136,7 @@
                                         <option  {{if eq false .t.Target.LocalProxy}}selected{{end}} value="0" langtag="word-no"></option>
                                         <option  {{if eq true .t.Target.LocalProxy}}selected{{end}} value="1" langtag="word-yes"></option>
                                     </select>
+                                    <span class="help-block m-b-none p2p-rate-hint" langtag="info-localproxysecret" style="display:none"></span>
                                 </div>
                             </div>
                             {{end}}
@@ -317,6 +318,7 @@
                                 <div class="col-sm-12">
                                     <input class="form-control" langtag="info-unrestricted" name="flow_limit" placeholder="" type="text" value="{{.t.Flow.FlowLimit}}">
                                     <span class="help-block m-b-none" langtag="word-unit"></span>: M
+                                    <span class="help-block m-b-none p2p-rate-hint" langtag="info-p2pflowlimit" style="display:none"></span>
                                 </div>
                             </div>
                             {{end}}
@@ -324,7 +326,7 @@
                             <div class="form-group" id="time_limit">
                                 <label class="control-label font-bold" langtag="word-timelimit"></label>
                                 <div class="col-sm-12">
-                                    <input class="form-control" id="time_limit_input" langtag="info-unrestricted" name="time_limit" placeholder="" type="text" data-default="0001-01-01 00:00:00 +0000 UTC" value="{{.t.Flow.TimeLimit}}">
+                                    <input class="form-control" id="time_limit_input" langtag="info-unrestricted" name="time_limit" placeholder="" type="datetime-local" data-default="" value="{{if not .t.Flow.TimeLimit.IsZero}}{{.t.Flow.TimeLimit.Local.Format "2006-01-02T15:04"}}{{end}}">
                                     <span class="help-block m-b-none" langtag="info-timelimit"></span>
                                 </div>
                             </div>

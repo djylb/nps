@@ -68,3 +68,29 @@ func TestClientEditKeepsCrypt(t *testing.T) {
 		t.Fatal("crypt=1 not applied")
 	}
 }
+
+// An edit that carries no shaping setting (the page leaves the switch out
+// without a shaping source) keeps the stored one.
+func TestClientEditKeepsShaping(t *testing.T) {
+	db := useTempDb(t)
+	clients, _ := seedConfig(t, db)
+	id, err := clients.Add(AddClientInput{VKey: "vkey-h", WebUserName: "shape", Shaping: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ := clients.Get(id)
+	edit := func(shaping *bool) {
+		if err := clients.Edit(EditClientInput{ID: id, IsAdmin: true, VKey: "vkey-h", WebUserName: "shape", Shaping: shaping}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	off := false
+	edit(nil)
+	if !c.Cnf.Shaping {
+		t.Fatal("an edit without shaping switched it off")
+	}
+	edit(&off)
+	if c.Cnf.Shaping {
+		t.Fatal("shaping=0 not applied")
+	}
+}

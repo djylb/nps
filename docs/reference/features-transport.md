@@ -45,7 +45,7 @@ KCP 已弃用。0.34 及更早的 npc 的 `-type kcp` 仍能连到服务端的 K
 - 隧道和域名转发可以单独指定“压缩算法”，默认“跟随客户端”，也可以选“不压缩”；
 - 点对点直连的流量不经过服务端，不受这些设置影响。
 
-压缩按连接进行，每条正在传数据的压缩连接都要占用一些内存：`zstd` 约 1MB，`snappy` 和 `flate` 更少。连接空闲约 1 秒后释放这部分内存，再有数据时重新分配。路由器等内存小的设备上同时开着很多连接时，建议用 `snappy` 或不压缩。
+压缩按连接进行，每条正在传数据的压缩连接都要占用一些内存：`zstd` 约 1MB，`snappy` 和 `flate` 更少。路由器等内存小的设备上同时开着很多连接时，建议用 `snappy` 或不压缩。
 
 内存小于 1GB 的设备上，如果没有设置环境变量 `GOMEMLIMIT`，nps 和 npc 会把内存软上限自动设为总内存的一半，让程序在接近上限时更积极地回收内存。设置了 `GOMEMLIMIT` 时以它为准。
 
@@ -74,7 +74,7 @@ KCP 已弃用。0.34 及更早的 npc 的 `-type kcp` 仍能连到服务端的 K
 ## 断线判定与心跳
 
 - `disconnect_timeout`（单位秒，默认 `30`）：客户端断开后等待多久才判定离线。写在 `nps.conf`。
-- `mux_ping_interval`（单位秒，默认 `5`）：多路复用的心跳间隔，写在 `nps.conf`。
+- `mux_ping_interval`（单位秒，默认 `5`）：0.34 及更早的 npc 连接上多路复用的心跳间隔，写在 `nps.conf`。
 - 客户端断开后是否自动重连由 npc 的 `-auto_reconnect` 决定，默认开启。
 
 其他连接相关配置（QUIC 的 `quic_alpn`、`quic_keep_alive_period`、`quic_max_idle_timeout` 等）见[服务端配置](/reference/server-config.md)。

@@ -86,6 +86,7 @@
 <script>
     /*bootstrap table*/
     var launchBase = {carriers: {{.link_urls}}, primary: {{.bridge_url}}, bin: {{.npc_bin}}, base: {{.web_base_url}}, visitor: {{.visitor_vkey}}};
+    var shapingEnabled = {{if .shaping_enabled}}true{{else}}false{{end}};
     var hasCommands = {{if or (index .link_urls "tcp") (index .link_urls "tls") (index .link_urls "quic") (index .link_urls "ws") (index .link_urls "wss")}}true{{else}}false{{end}};
     npsList.init('#table', {
         toolbar: "#toolbar",
@@ -182,7 +183,7 @@
                 + '<b langtag="word-compress"></b>: ' + (row.Cnf.Compress ? (row.Cnf.CompressAlg ? row.Cnf.CompressAlg : 'snappy') : '<span langtag="word-compressoff"></span>') + '&emsp;'
                 + '<br/><br/>'
             var shaped = ''
-            if (row.Cnf && row.Cnf.Shaping) {
+            if (shapingEnabled && row.Cnf && row.Cnf.Shaping) {
                 var st = row.Shaped
                 shaped = '<b langtag="word-shapingstats"></b>: '
                     + '<b langtag="word-shapingactive"></b> <span langtag="word-' + (st ? 'yes' : 'no') + '"></span>&emsp;'

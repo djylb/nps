@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -35,7 +37,7 @@ func (d *Dialer) sessionConfig(s *clientSession) *zmux.Config {
 	case d.multi():
 		// Rotating to a preferred kind and adopting a first pipe of an HTTP
 		// candidate need room for one pipe more.
-		cfg.MaxPipes = max(pipesOf(connprofile.MultiMembers(d.cfg.Candidates))+1, 2)
+		cfg.MaxPipes = max(connprofile.PipeCount(connprofile.MultiGroups(d.cfg.Candidates))+1, 2)
 	case cfg.ResumeTimeout > 0:
 		cfg.Redial, cfg.RecordPolicy = s.redial, s.redialRecord
 		// redial paces itself (redialWait); zmux adds no wait of its own.
@@ -209,15 +211,6 @@ func (s *clientSession) event(ev zmux.Event) {
 	}
 }
 
-// pipesOf is how many pipes the members ask for together.
-func pipesOf(members []connprofile.Candidate) int {
-	n := 0
-	for _, m := range members {
-		n += m.Count
-	}
-	return n
-}
-
 // schedulerNamed is the scheduler of a name of connprofile.Schedulers; any
 // other name is affinity.
 func schedulerNamed(name string) zmux.Scheduler {
@@ -265,9 +258,12 @@ func bestTier(members []connprofile.Candidate) int {
 	return best
 }
 
-// maintain keeps the pipes of every member up until the session ends: one
-// pool per candidate. The first pipe belongs to the pool of the candidate it
-// was dialed on, so that its loss is replaced like any other.
+// maintain keeps the pipes of every group up until the session ends: one
+// pool per group (connprofile.MultiGroups), Count pipes over one candidate
+// of it at a time. The group the session started on starts on the candidate
+// it started on; the others pick theirs by rank (joinGroup). The first pipe
+// belongs to the pool of its group, so that its loss is replaced like any
+// other.
 func (s *clientSession) maintain(ctx context.Context, boot connprofile.Candidate) {
 	t := time.NewTimer(firstConfigWait)
 	defer t.Stop()
@@ -277,28 +273,265 @@ func (s *clientSession) maintain(ctx context.Context, boot connprofile.Candidate
 	case <-ctx.Done():
 		return
 	}
-	members := s.d.poolMembers()
-	best := bestTier(members)
-	for _, m := range members {
-		if m.HTTPCarrier() {
-			s.maintainHTTP(ctx, m, pipeOptions(m, best), m.Raw == boot.Raw)
+	for _, p := range planPools(connprofile.MultiGroups(s.d.cfg.Candidates), boot) {
+		if p.kind == poolHTTP {
+			s.maintainHTTP(ctx, p.m, p.o, p.booted)
 			continue
 		}
-		var first atomic.Bool
-		first.Store(m.Raw == boot.Raw)
-		pool := zmux.PipePool{Count: m.Count, Options: pipeOptions(m, best)}
-		pool.Join = func(ctx context.Context, _ *zmux.Conn, o zmux.PipeOptions) ([]*zmux.Pipe, error) {
-			if first.CompareAndSwap(true, false) {
-				return s.adoptFirst(o)
-			}
-			return s.join(ctx, m, o)
-		}
-		s.wg.Go(func() {
-			if err := s.zc.MaintainPipes(ctx, pool); err != nil && ctx.Err() == nil {
-				log.Debug("pipe pool ended", "carrier", m.Carrier, "err", err)
-			}
-		})
+		s.maintainGroup(ctx, p, boot)
 	}
+}
+
+// Kinds of pipe pool (poolPlan).
+const (
+	poolGroup = iota // over the candidates of a group by rank (maintainGroup)
+	poolHTTP         // of one http candidate, zmux choosing the kind (maintainHTTP)
+)
+
+// poolPlan is the pool of one group.
+type poolPlan struct {
+	m      connprofile.Candidate // the candidate it starts on: the boot one, else the group's first
+	g      []connprofile.Candidate
+	o      zmux.PipeOptions
+	kind   int
+	booted bool // the session started on g, over m
+}
+
+// planPools returns the pool of each group. An http candidate the session
+// started on, or written as such, has the pool of maintainHTTP; every other
+// group, one candidate or the candidates of a type=auto address, picks
+// among its own (poolGroup), starting on boot when the session started on it.
+func planPools(groups [][]connprofile.Candidate, boot connprofile.Candidate) []poolPlan {
+	heads := make([]connprofile.Candidate, len(groups))
+	for i, g := range groups {
+		heads[i] = g[0]
+	}
+	best := bestTier(heads)
+	out := make([]poolPlan, 0, len(groups))
+	for _, g := range groups {
+		p := poolPlan{g: g, m: g[0]}
+		if i := slices.IndexFunc(g, func(c connprofile.Candidate) bool { return c.Group == boot.Group && c.Raw == boot.Raw }); i >= 0 {
+			p.m, p.booted = g[i], true
+		}
+		if p.m.HTTPCarrier() && (p.booted || !p.m.Auto) {
+			p.kind = poolHTTP
+		}
+		p.o = pipeOptions(p.m, best)
+		out = append(out, p)
+	}
+	return out
+}
+
+// maintainGroup keeps the pipes of the group of p.
+func (s *clientSession) maintainGroup(ctx context.Context, p poolPlan, boot connprofile.Candidate) {
+	sel := &groupPick{cands: p.g}
+	var first atomic.Bool
+	if p.booted {
+		sel.cur = boot.Raw
+		first.Store(true)
+	}
+	pool := zmux.PipePool{Count: p.m.Count, Options: p.o}
+	pool.Join = func(ctx context.Context, _ *zmux.Conn, o zmux.PipeOptions) ([]*zmux.Pipe, error) {
+		if first.CompareAndSwap(true, false) {
+			pipes, err := s.adoptFirst(o)
+			if err == nil {
+				s.track(ctx, sel, pipes[0], autoKey(boot.Raw, s.d.network()))
+			}
+			return pipes, err
+		}
+		return s.joinGroup(ctx, sel, o)
+	}
+	s.wg.Go(func() {
+		if err := s.zc.MaintainPipes(ctx, pool); err != nil && ctx.Err() == nil {
+			log.Debug("pipe pool ended", "carrier", p.m.Carrier, "err", err)
+		}
+	})
+}
+
+// groupPick is the candidate a group's pool is on and the pipes it joined.
+type groupPick struct {
+	cur   string // Raw of the candidate in use, "" for none yet
+	cands []connprofile.Candidate
+	live  []*livePipe
+	mu    sync.Mutex
+}
+
+// pipeView is what a group reads of its pipes (*zmux.Pipe).
+type pipeView interface {
+	Stats() (zmux.PipeStats, bool)
+	Done() <-chan struct{}
+}
+
+// pipeHealth is whether a pipe is alive and usable, by the rules
+// zmux.PipePool counts its members by (maintain.go pipeState): a pool keeps
+// an alive pipe that is not usable and joins another beside it.
+func pipeHealth(st *zmux.PipeStats) (alive, usable bool) {
+	if st.Outbound == zmux.OutboundNone {
+		return st.Inbound == zmux.InboundOpen || st.Inbound == zmux.InboundJoining, st.PeerAttached && st.Inbound == zmux.InboundOpen
+	}
+	return st.Outbound != zmux.OutboundFailed && st.Outbound != zmux.OutboundClosed,
+		st.PeerAttached && st.Outbound == zmux.OutboundActive && st.ProbationUntil.IsZero()
+}
+
+// unusableGrace is how long a new pipe may take to become usable before it
+// counts as failing.
+const unusableGrace = 10 * time.Second
+
+// pipeCheck is how often track looks at the state of a pipe.
+const pipeCheck = 5 * time.Second
+
+// livePipe is a pipe of a group whose failure is recorded once: its end, or
+// its turning unusable within dropWindow of joining while the pool, which
+// keeps it, joins another.
+type livePipe struct {
+	start   time.Time
+	p       pipeView
+	key     string
+	ended   atomic.Bool
+	usable  atomic.Bool // seen usable
+	flagged atomic.Bool // counted as a quick failure
+}
+
+// check records what the state of l shows and reports whether it ended;
+// closing is an end by the session.
+func (l *livePipe) check(d *Dialer, closing bool) bool {
+	if l.ended.Load() {
+		return true
+	}
+	select {
+	case <-l.p.Done():
+		l.end(d, closing)
+		return true
+	default:
+	}
+	st, ok := l.p.Stats()
+	alive, usable := false, false
+	if ok {
+		alive, usable = pipeHealth(&st)
+	}
+	if !alive {
+		l.end(d, closing)
+		return true
+	}
+	if usable {
+		l.usable.Store(true)
+		return false
+	}
+	age := d.now().Sub(l.start)
+	if age < dropWindow && (l.usable.Load() || age >= unusableGrace) && l.flagged.CompareAndSwap(false, true) {
+		d.noteQuickFail(l.key)
+	}
+	return false
+}
+
+// end records the end of l once; a pipe already counted as a quick failure
+// adds nothing more, not even its uptime, which was not of use.
+func (l *livePipe) end(d *Dialer, closing bool) {
+	if l.ended.CompareAndSwap(false, true) && !l.flagged.Load() {
+		d.noteEnded(l.key, d.now().Sub(l.start), closing)
+	}
+}
+
+// track records the life of pipe p of key (livePipe.check), every pipeCheck
+// and at each join of the group (reap), and a run of stableReset that clears
+// its failures. An end by the session's is uptime only.
+func (s *clientSession) track(ctx context.Context, sel *groupPick, p pipeView, key string) {
+	d := s.d
+	l := &livePipe{start: d.now(), p: p, key: key}
+	sel.mu.Lock()
+	sel.live = append(sel.live, l)
+	sel.mu.Unlock()
+	s.wg.Go(func() {
+		stable := timeshim.NewTimer(d.clock, stableReset)
+		defer stable.Stop()
+		tick := timeshim.NewTicker(d.clock, pipeCheck)
+		defer tick.Stop()
+		for {
+			select {
+			case <-p.Done():
+				l.end(d, ctx.Err() != nil)
+				return
+			case <-ctx.Done():
+				l.end(d, true)
+				return
+			case <-tick.C:
+				if l.check(d, ctx.Err() != nil) {
+					return
+				}
+			case <-stable.C:
+				if l.usable.Load() && !l.flagged.Load() {
+					d.noteStable(key)
+				}
+			}
+		}
+	})
+}
+
+// reap records the state of the pipes of sel and forgets those that ended.
+func (s *clientSession) reap(ctx context.Context, sel *groupPick) {
+	sel.mu.Lock()
+	defer sel.mu.Unlock()
+	sel.live = slices.DeleteFunc(sel.live, func(l *livePipe) bool { return l.check(s.d, ctx.Err() != nil) })
+}
+
+// joinGroup joins one pipe of a group: its candidates in the order of
+// pickLocked, each attempt of one before the next, skipping those cooling
+// down. The one that joins is the group's candidate from then on; each that
+// fails counts in its record and cools down, so the next pipe goes to the
+// candidate after it. The pipes already up stay.
+//
+// When every candidate is cooling down, the join waits for the first
+// cooldown to end and tries that candidate: slow, never stopped. A session
+// with no pipe at all does not wait (connectivity first): it tries them in
+// the order their cooldowns end.
+//
+// This pacing is on top of the pool's own backoff (zmux.PipePool.Backoff),
+// which grows only with failed joins and starts over at a join that works:
+// a carrier that joins and soon drops would be redialed at once by it alone.
+func (s *clientSession) joinGroup(ctx context.Context, sel *groupPick, o zmux.PipeOptions) ([]*zmux.Pipe, error) {
+	d := s.d
+	s.reap(ctx, sel)
+	network := d.network()
+	sel.mu.Lock()
+	cur := sel.cur
+	sel.mu.Unlock()
+	usable, wait := d.nextTry(sel.cands, cur, network, len(s.zc.Pipes()) > 0)
+	if wait > 0 {
+		if err := timeshim.Sleep(ctx, d.clock, wait); err != nil {
+			return nil, err
+		}
+	}
+	var errs []error
+	for _, c := range usable {
+		key := autoKey(c.Raw, network)
+		d.mu.Lock()
+		attempts := d.attempts([]connprofile.Candidate{c})
+		d.mu.Unlock()
+		for _, a := range attempts {
+			ao := o
+			ao.Label = a.Key()
+			p, err := s.joinOne(ctx, a, ao)
+			if err == nil {
+				d.noteTry(key, true)
+				sel.mu.Lock()
+				if sel.cur != c.Raw && sel.cur != "" {
+					log.Info("pipe group moved to another carrier", "from", sel.cur, "to", c.Raw)
+				}
+				sel.cur = c.Raw
+				sel.mu.Unlock()
+				s.track(ctx, sel, p, key)
+				return []*zmux.Pipe{p}, nil
+			}
+			if ctx.Err() != nil {
+				return nil, err
+			}
+			errs = append(errs, fmt.Errorf("%s: %w", a.Key(), err))
+		}
+		d.noteTry(key, false)
+	}
+	err := errors.Join(errs...)
+	log.Debug("pipe join failed", "group", sel.cands[0].Group, "err", err)
+	return nil, err
 }
 
 // adoptFirst gives the pipe the session started on the settings its pool
@@ -313,16 +546,26 @@ func (s *clientSession) adoptFirst(o zmux.PipeOptions) ([]*zmux.Pipe, error) {
 	return []*zmux.Pipe{p}, nil
 }
 
-// join dials and joins one pipe of m.
-func (s *clientSession) join(ctx context.Context, m connprofile.Candidate, o zmux.PipeOptions) ([]*zmux.Pipe, error) {
-	p, err := s.joinOne(ctx, m, o)
-	if err != nil {
-		if ctx.Err() == nil {
-			log.Debug("pipe join failed", "carrier", m.Carrier, "addr", m.Addr, "err", err)
-		}
-		return nil, err
+// nextTry returns the candidates of a group to try for its next pipe, in
+// order, and how long to wait first (joinGroup): those not cooling down by
+// pickLocked; with all cooling, the one whose cooldown ends first once it
+// has, or with no pipe in the session (havePipes false) all of them now, by
+// the end of their cooldowns.
+func (d *Dialer) nextTry(cands []connprofile.Candidate, cur, network string, havePipes bool) ([]connprofile.Candidate, time.Duration) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	order := d.pickLocked(cands, cur, network)
+	now := d.now()
+	until := func(c connprofile.Candidate) time.Time { return d.peekLocked(autoKey(c.Raw, network), now).coolUntil }
+	usable := slices.DeleteFunc(slices.Clone(order), func(c connprofile.Candidate) bool { return until(c).After(now) })
+	if len(usable) > 0 {
+		return usable, 0
 	}
-	return []*zmux.Pipe{p}, nil
+	slices.SortStableFunc(order, func(a, b connprofile.Candidate) int { return until(a).Compare(until(b)) })
+	if havePipes {
+		return order[:1], until(order[0]).Sub(now)
+	}
+	return order, 0
 }
 
 // joinOne is dialCandidate for a further pipe: the mode of §3.2 per candidate
@@ -416,17 +659,4 @@ func (r *quicPipeReader) SetReadDeadline(t time.Time) error {
 		return d.SetReadDeadline(t)
 	}
 	return nil
-}
-
-// poolMembers are the candidates that carry pipes of a session: of a type=auto
-// address only the entry that won, whose carrier the path lets through.
-func (d *Dialer) poolMembers() []connprofile.Candidate {
-	members := connprofile.MultiMembers(d.cfg.Candidates)
-	d.mu.Lock()
-	winner := d.autoWinner
-	d.mu.Unlock()
-	if winner == "" {
-		return members
-	}
-	return slices.DeleteFunc(members, func(c connprofile.Candidate) bool { return c.Auto && c.Raw != winner })
 }

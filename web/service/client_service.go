@@ -117,7 +117,10 @@ type EditClientInput struct {
 	CompressAlg             string
 	SchedulerDown           string
 	SchedulerUp             string
-	Shaping                 bool
+	// Shaping is the new setting of the shaping switch; nil keeps the stored
+	// one (the page leaves the switch out when no shaping source is
+	// configured).
+	Shaping *bool
 	// Crypt is the new setting of the encryption switch; nil keeps the stored one.
 	Crypt           *bool
 	ConfigConnAllow bool
@@ -281,7 +284,9 @@ func (s DefaultClientService) Edit(input EditClientInput) error {
 	client.Cnf.CompressAlg = model.NormalizeClientCompress(input.CompressAlg)
 	client.Cnf.SchedulerDown = input.SchedulerDown
 	client.Cnf.SchedulerUp = schedulerUp
-	client.Cnf.Shaping = input.Shaping
+	if input.Shaping != nil {
+		client.Cnf.Shaping = *input.Shaping
+	}
 	if input.Crypt != nil {
 		client.Cnf.Crypt = *input.Crypt
 	}

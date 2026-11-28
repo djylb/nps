@@ -414,7 +414,7 @@ func TestPipesOf(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := pipesOf(c); n != 3 {
+	if n := connprofile.PipeCount(connprofile.MultiGroups(c)); n != 3 {
 		t.Fatalf("%d", n)
 	}
 }

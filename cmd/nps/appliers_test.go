@@ -6,7 +6,6 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/djylb/nps/lib/file"
@@ -39,7 +38,7 @@ func TestEveryKeyHasAnApplier(t *testing.T) {
 // TestOperationsDocMatchesAppliers checks that the operations guide lists
 // every config key once, as taking effect at once or after a restart as
 // its applier says.
-func TestOperationsDocMatchesAppliers(t *testing.T) {
+func TestConfigDocMatchesAppliers(t *testing.T) {
 	restart := map[string]bool{}
 	for _, a := range appliers(t) {
 		r := a.Apply != nil && reflect.ValueOf(a.Apply).Pointer() == reflect.ValueOf(servercfg.RestartRequired).Pointer()
@@ -47,39 +46,29 @@ func TestOperationsDocMatchesAppliers(t *testing.T) {
 			restart[key] = r
 		}
 	}
-	doc, err := os.ReadFile("../../docs/guide/server/operations.md")
+	// The reference lists each key in a table row whose last column says
+	// when a change takes effect: "立即" (on reload) or "重启" (restart).
+	doc, err := os.ReadFile("../../docs/reference/server-config.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := string(doc)
-	start := strings.Index(text, "立即生效：")
-	mid := strings.Index(text, "以下变更需要重启才生效")
-	end := strings.Index(text, "## 停止和重启")
-	if start < 0 || mid < start || end < mid {
-		t.Fatal("the lists of the reload section are not found")
-	}
-	code := regexp.MustCompile("`([a-z0-9_]+)`")
+	row := regexp.MustCompile("(?m)^\\| `([a-z0-9_]+)` \\|.*\\| (立即|重启)[^|]* \\|$")
 	keys := servercfg.Keys()
 	listed := map[string]int{}
-	for _, part := range []struct {
-		text    string
-		restart bool
-	}{{text[start:mid], false}, {text[mid:end], true}} {
-		for _, m := range code.FindAllStringSubmatch(part.text, -1) {
-			key := m[1]
-			listed[key]++
-			if !slices.Contains(keys, key) {
-				t.Errorf("the guide names %s, which is not a config key", key)
-				continue
-			}
-			if restart[key] != part.restart {
-				t.Errorf("the guide lists %s with the wrong group: restart is %v", key, restart[key])
-			}
+	for _, m := range row.FindAllStringSubmatch(string(doc), -1) {
+		key, wantRestart := m[1], m[2] == "重启"
+		listed[key]++
+		if !slices.Contains(keys, key) {
+			t.Errorf("the reference names %s, which is not a config key", key)
+			continue
+		}
+		if restart[key] != wantRestart {
+			t.Errorf("the reference gives %s the wrong effect: restart is %v", key, restart[key])
 		}
 	}
 	for _, key := range keys {
 		if listed[key] == 0 {
-			t.Errorf("the guide does not list %s", key)
+			t.Errorf("the reference does not list %s", key)
 		}
 	}
 }

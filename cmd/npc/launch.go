@@ -134,7 +134,6 @@ func commandLineSources(fs *flag.FlagSet) ([]launch.Source, error) {
 func startLaunch(ctx context.Context, cancel context.CancelFunc, sources []launch.Source, locals []launch.Local) {
 	slogx.Emit(context.Background(), log, &logevent.Started, "version", version.VERSION, "role", "npc", "core_version", legacy.CoreVersion(legacy.LatestIndex))
 	clock.Sync()
-	opts := launch.Options{DisconnectTimeout: *disconnectTime, P2PTimeout: *p2pTime}
 	var mu sync.Mutex
 	issued := make(map[string]string)
 	run := func(ctx context.Context, p launch.Profile) error {
@@ -142,7 +141,7 @@ func startLaunch(ctx context.Context, cancel context.CancelFunc, sources []launc
 		mu.Lock()
 		prev := issued[key]
 		mu.Unlock()
-		next, err := p.Run(ctx, prev, opts)
+		next, err := p.Run(ctx, prev)
 		mu.Lock()
 		issued[key] = next
 		mu.Unlock()

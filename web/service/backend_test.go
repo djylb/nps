@@ -144,6 +144,8 @@ func (stubRuntime) UpdateSelf() (string, error) { return "", nil }
 
 func (stubRuntime) ReloadConfig() servercfg.Report { return servercfg.Report{} }
 
+func (stubRuntime) ShapingConfigured() bool { return false }
+
 func (stubRuntime) ReloadShaping(context.Context) (map[string]any, error) { return nil, nil }
 
 func TestDefaultClientServiceUsesInjectedRepositoryForList(t *testing.T) {

@@ -32,7 +32,6 @@ type CommonConfig struct {
 	NtpServer        string
 	NtpInterval      int
 	Client           *model.Client
-	DisconnectTime   int
 	// Role is the set of roles of the connection, as connprofile.NormalizeRole
 	// writes it (launch key role): empty means the roles follow from what
 	// is written for the connection.
@@ -340,8 +339,6 @@ func dealCommon(s string) *CommonConfig {
 			c.Client.Remark = item[1]
 		case "pprof_addr":
 			runenv.InitPProfByAddr(item[1])
-		case "disconnect_timeout":
-			c.DisconnectTime = textutil.GetIntNoErrByStr(item[1])
 		default:
 			legacy.read(item)
 		}

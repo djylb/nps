@@ -55,7 +55,7 @@ func run(sources []launch.Source, locals []launch.Local) int {
 		return 0
 	}
 	profileRun := func(ctx context.Context, p launch.Profile) error {
-		_, err := p.Run(ctx, "", launch.Options{DisconnectTimeout: 30, P2PTimeout: 5})
+		_, err := p.Run(ctx, "")
 		return err
 	}
 	if err := launch.Supervise(ctx, composer.Load, profileRun); err != nil && !errors.Is(err, context.Canceled) {

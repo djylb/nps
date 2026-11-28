@@ -19,7 +19,7 @@ nps 的日志相关配置都在 `nps.conf`，全部键见[服务端配置](/refe
 | 配置 | 默认 | 作用 |
 | --- | --- | --- |
 | `log` | `stdout` | `stdout`（控制台）、`file`（文件）、`both`（两者）、`off`（不输出） |
-| `log_path` | 系统默认 | 日志文件路径；`off` 或 `docker` 表示不写文件。系统默认：Windows 是程序目录下的 `nps.log`，其他系统是 `/var/log/nps.log` |
+| `log_path` | 系统默认 | 日志文件路径；`off`、`false` 或 `docker` 表示不写文件。系统默认：Windows 是程序目录下的 `nps.log`，其他系统是 `/var/log/nps.log` |
 | `log_level` | `info` | 级别，可按模块设置，见下文 |
 | `log_format` | `auto` | `auto`（终端彩色，其他情况 logfmt）、`text`（总是 logfmt）、`json` |
 | `log_max_size`、`log_max_files`、`log_max_days`、`log_compress` | `5`（MB）、`30`、`30`、`false` | 轮转：单文件大小、保留份数、保留天数、是否压缩旧文件 |

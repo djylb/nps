@@ -100,18 +100,17 @@ type Dialer struct {
 	// further pipe skips the full handshake; seal authenticates inside it
 	// all the same.
 	tlsCache    tls.ClientSessionCache
-	clock       timeshim.Clock       // of the redial waits; tests replace it
-	autoOK      map[string]bool      // type=auto entries that connected, per network
-	autoDropped map[string]bool      // those whose session soon ended
-	jitter      func() float64       // in [0, 1); tests replace it
-	boundFailed map[string]time.Time // (candidate, network) where Bound failed and Sealed worked, when
-	plans       *planSlot            // of this server and key
-	now         func() time.Time     // tests
-	recovery    *recoveryGate        // processRecovery; tests replace it
+	clock       timeshim.Clock          // of the redial waits; tests replace it
+	scores      map[string]*carrierStat // how each candidate fared, per network (autoKey)
+	network     func() string           // currentNetwork; tests replace it
+	jitter      func() float64          // in [0, 1); tests replace it
+	boundFailed map[string]time.Time    // (candidate, network) where Bound failed and Sealed worked, when
+	plans       *planSlot               // of this server and key
+	now         func() time.Time        // tests
+	recovery    *recoveryGate           // processRecovery; tests replace it
 	h3Clients   map[string]*http.Client
 	h3Known     map[string]bool                                                      // candidates on which h3 has worked (§2.4b)
 	attempt     func(context.Context, connprofile.Candidate) (*clientSession, error) // tests replace it
-	autoWinner  string                                                               // the entry of the session being kept, for pipes=multi
 	last        string                                                               // candidate that connected last
 	closers     []func()                                                             // of the HTTP clients the last session kept
 	cfg         DialConfig
@@ -136,9 +135,12 @@ func NewDialer(cfg DialConfig) *Dialer {
 	if cfg.MaxConfig <= 0 {
 		cfg.MaxConfig = maxConfigBody
 	}
-	d := &Dialer{cfg: cfg, autoOK: map[string]bool{}, autoDropped: map[string]bool{}, boundFailed: map[string]time.Time{}, h3Known: map[string]bool{}, h3Clients: map[string]*http.Client{}, now: time.Now, limits: cfg.CompressLimits.normalized(),
+	d := &Dialer{cfg: cfg, scores: map[string]*carrierStat{}, network: currentNetwork, boundFailed: map[string]time.Time{}, h3Known: map[string]bool{}, h3Clients: map[string]*http.Client{}, now: time.Now, limits: cfg.CompressLimits.normalized(),
 		tlsCache: tls.NewLRUClientSessionCache(0), recovery: processRecovery, clock: timeshim.Real, jitter: rand.Float64}
 	d.attempt = d.dialCandidate
+	if n := connprofile.PipeCount(connprofile.MultiGroups(cfg.Candidates)); d.multi() && n > sessionMaxPipes {
+		log.Warn("more pipes asked for than a session keeps; the pipes past it are refused", "server", d.Server(), "pipes", n, "max", sessionMaxPipes)
+	}
 	d.plans = planSlotOf(d.Server() + "\x00" + cfg.VKey)
 	return d
 }

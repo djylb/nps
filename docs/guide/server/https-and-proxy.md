@@ -5,7 +5,7 @@
 ## NPS 直接提供 HTTPS
 
 1. 在 `nps.conf` 里确认 `https_proxy_port=443`（或其他端口，发布包自带的配置已开启，`0` 为关闭），改过需要重启 nps。
-2. 在网页“域名转发”里添加或修改域名，填写“HTTPS 证书（pem格式）”和“HTTPS 密钥（key格式）”：可以是文本内容，也可以是文件路径（相对路径以 nps 的运行目录为基准，文件内容变化会自动检测，无需重启）。Docker 用户请用硬链接而不是软链接。
+2. 在网页“域名转发”里添加或修改域名，填写“HTTPS 证书（pem格式）”和“HTTPS 密钥（key格式）”：可以是文本内容，也可以是文件路径（相对路径以 nps 的运行目录为基准；`ssl_cache_reload` 大于 0 时按这个周期检测文件变化，无需重启）。Docker 用户请用硬链接而不是软链接。
 
 新增或编辑域名时，如果已有条目的证书覆盖该域名，页面会提示可复用的证书。管理员可看到所有客户端的证书，普通用户只看到自己客户端的。
 
@@ -15,7 +15,7 @@
 2. 默认证书（`https_default_cert_file`、`https_default_key_file`）；只用于已配置且被其覆盖的域名
 3. TLS 直通，由后端处理 HTTPS（见下一节）
 
-过期证书不再使用。`ssl_cache_reload` 控制检测文件变更的周期。
+过期证书不再使用。
 
 ### 自动证书
 
@@ -113,4 +113,4 @@ http3_proxy_port=0
 
 访问者自己发来的 `Forwarded`、`X-Forwarded-For`、`X-Forwarded-Host`、`X-Forwarded-Proto`、`X-Forwarded-Port`、`X-Real-IP` 可以随意伪造，nps 只在连接来自 `trusted_proxy_ips`（默认 `127.0.0.1`）或带有正确的 `X-NPS-Http-Only` 时保留它们，其他来源一律丢弃；开了 `http_add_origin_header` 时，再按 nps 看到的连接重新写入 `X-Forwarded-For`、`X-Real-IP`、`X-Forwarded-Proto` 和 `X-Forwarded-Host`。nps 前面有 CDN 或不在本机的反向代理时，把它们的地址（支持网段）加进 `trusted_proxy_ips`，否则后端看到的访问者 IP 是代理的地址，协议和域名也是 nps 自己看到的那一跳。
 
-HTTP、HTTPS、HTTP/3 任一监听失败时（常见原因是端口被占用），nps 记录错误并停止这组监听中已启动的部分，其他功能继续运行。HTTP/3 的细节见[HTTP 功能](/reference/features-http.md)。
+HTTP、HTTPS、HTTP/3 任一端口监听失败（常见原因是端口被占用）时，域名转发整体不启动，错误写在日志里，其他功能照常运行。HTTP/3 的细节见[HTTP 功能](/reference/features-http.md)。

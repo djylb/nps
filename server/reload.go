@@ -133,6 +133,9 @@ func (s *Server) builtinAppliers() []servercfg.Applier {
 		{Name: "quic transport", Settings: []string{
 			"quic_alpn", "quic_keep_alive_period", "quic_max_idle_timeout", "quic_max_incoming_streams",
 		}, Apply: restart},
+		// secure_mode is read at start by the bridge (the handshake gate and
+		// the minimum client version), so a change needs a restart; the web
+		// login reads the current value and follows a reload at once.
 		{Name: "bridge", Settings: []string{
 			"bridge_select_mode", "bridge_cert_file", "bridge_key_file", "secure_mode",
 			"allow_ports", "disconnect_timeout", "mux_ping_interval",

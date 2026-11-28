@@ -23,6 +23,11 @@ func (l *legacyCommon) read(item [2]string) bool {
 	case "new_protocol":
 		log.Warn("legacy config setting ignored", "keys", "new_protocol", "detail", "npc always uses the core protocol")
 		return true
+	case "disconnect_timeout":
+		// Up to 0.34 it was how long a silent connection lived; the server
+		// now sets the liveness timers of a session (dead_s, idle_s).
+		log.Warn("legacy config setting ignored", "keys", "disconnect_timeout", "detail", "the server decides when a silent connection is given up (disconnect_timeout in nps.conf)")
+		return true
 	case "tls_enable":
 		// Up to 0.34, tls_enable=true made the connection type tls,
 		// whatever conn_type said.

@@ -288,6 +288,7 @@ func managementPageData(system SystemService, input PageBuildInput) map[string]a
 			"allow_user_local":           cfg.Feature.AllowUserLocal,
 			"allow_user_change_username": cfg.Feature.AllowUserChangeUsername,
 			"system_info_display":        cfg.Feature.SystemInfoDisplay,
+			"shaping_enabled":            info.ShapingConfigured,
 		},
 	}
 	if runenv.IsWindows() {

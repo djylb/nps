@@ -31,3 +31,13 @@ func TestLegacySection(t *testing.T) {
 		t.Error("ordinary section reported")
 	}
 }
+
+func TestLegacyDisconnectTimeout(t *testing.T) {
+	c, err := Parse("[common]\nserver_addr=1.2.3.4:8025\nvkey=k\ndisconnect_timeout=40\n")
+	if err != nil {
+		t.Fatalf("disconnect_timeout must still be accepted: %v", err)
+	}
+	if c.CommonConfig.VKey != "k" {
+		t.Errorf("keys around disconnect_timeout lost: %+v", c.CommonConfig)
+	}
+}

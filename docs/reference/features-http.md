@@ -12,7 +12,7 @@
 
 ## 自动修复 CORS
 
-开启后，把当前请求的 `Origin` 写进响应头，避免浏览器报跨域错误。后端已经返回 `Access-Control-Allow-Origin` 时不会覆盖。这类问题最好由后端自己解决。
+开启后，把当前请求的 `Origin` 写进响应头，避免浏览器报跨域错误。后端已经返回 `Access-Control-Allow-Origin` 时不会覆盖。
 
 ## TLS 直通（由后端解密）
 
@@ -26,7 +26,7 @@
 
 向后端传递访问者真实 IP 的协议，后端要支持。TCP 隧道、UDP 隧道和域名转发都可以设置：关闭、V1（字符串格式）、V2（二进制格式）。
 
-UDP 隧道还可以选 PROXY 头加在哪些包前：默认只加在每个会话的第一个包前；开启 `proxy_protocol_each` 后每个 UDP 包都带 PROXY 头，符合 PROXY v2 规范。该选项只对 UDP 生效，TCP 隧道和域名转发忽略它。
+UDP 隧道还可以选 PROXY 头加在哪些包前：默认只加在每个会话的第一个包前；开启 `proxy_protocol_each` 后每个 UDP 包都带 PROXY 头，符合 PROXY v2 规范。
 
 ## 修改 Host
 

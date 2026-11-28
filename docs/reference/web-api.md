@@ -106,7 +106,7 @@ curl -X POST "http://203.0.113.10:8081/client/list?auth_key=$SIGN&timestamp=$TS"
 | `dest_acl_rules` | 目标访问控制条目，多行，写法见[混合代理](/guide/tunnels/mixed-proxy.md) |
 | `auth` | 代理的账号认证，多行，每行 `账号=密码`；留空不启用 |
 | `proxy_protocol` | 向目标发送 Proxy Protocol：`0` 关闭，`1` V1，`2` V2 |
-| `proxy_protocol_each` | `1` 时每个 UDP 包都带 PROXY 头（符合 PROXY v2 规范）；默认 `0`，只在首包带；只对 UDP 和 all 类型生效 |
+| `proxy_protocol_each` | `1` 时每个 UDP 包都带 PROXY 头（符合 PROXY v2 规范）；默认 `0`，只在首包带；只对 UDP 隧道生效 |
 | `local_proxy` | 由服务端连接目标（`0`/`1`），受 `allow_local_proxy` 约束 |
 | `no_relay` | 点对点隧道禁止经服务端中转（`0` 允许，默认；`1` 禁止，只能直连） |
 | `remark` | 备注 |
@@ -218,7 +218,7 @@ curl -X POST "http://203.0.113.10:8081/client/list?auth_key=$SIGN&timestamp=$TS"
 | `web_username`、`web_password`、`web_totp_secret` | 该客户端的网页登录账号、密码、TOTP 密钥 |
 | `iplistpriority`、`blackiplist`、`whiteiplist`、`registered_only` | 来源名单，含义同隧道 |
 | `register_key` | IP 登记口令，留空则只能用 vkey 登记 |
-| `register_max_hours` | 登记页面登记的最长有效时间（小时），`0` 为 2 小时 |
+| `register_max_hours` | 登记页面登记的最长有效时间（小时），`0` 使用服务端的 `ip_register_max_hours`（默认 2） |
 | `id` | 客户端 ID（修改时必填） |
 
 ### 单个客户端操作
@@ -268,15 +268,16 @@ curl -X POST "http://203.0.113.10:8081/client/list?auth_key=$SIGN&timestamp=$TS"
 | `POST /global/unbanall` | 清除所有封禁记录 |
 | `POST /global/banclean` | 立即清理过期的封禁 |
 | `POST /index/updateserver` | 更新 nps 自身 |
+| `POST /index/reloadshaping` | 重新加载流量整形配置，返回 `{"code":1,"data":{...}}`，失败时 `code` 为 `0` |
 
-`/global/reload` 的 `report` 含：`path`（配置文件）、`error`（读取失败的原因，此时什么都没变）、`applied`（已生效的设置）、`restart`（需要重启才生效的设置）、`failed`（失败项，有失败时整次重载撤销）、`rollback_failed`（撤销时未能还原的项，通常为空）。
+`/global/reload` 的 `report` 含：`path`（配置文件）、`error`（读取失败的原因，此时什么都没变）、`applied`（已生效的设置）、`restart`（需要重启才生效的设置）、`failed`（失败项，有失败时整次重载撤销）、`rollback_failed`（撤销时未能还原的项）。
 
 ## 实时状态
 
 `POST /live/status`：只取运行中会变的数据，供页面定时刷新。
 
 - `resource`：`client`、`tunnel` 或 `host`。
-- `items`：JSON 数组，如 `[{"id":1,"fields":["Speed","NowConn"]}]`，最多 500 项，每项最多 16 个字段。可用字段：`Speed`、`UploadRate`、`DownloadRate`、`Flow.InletFlow`、`Flow.ExportFlow`、`TotalFlow`、`ActualFlow`、`FlowRemain`、`NowConn`；隧道还有 `Flow.DirectIn`、`Flow.DirectOut`、`RunStatus`；客户端还有 `IsConnect`、`ConnectionHistory`、`LastOnlineTime`；隧道和域名转发还有 `Client.IsConnect`；隧道和客户端有 `Status`，域名转发有 `IsClose`。
+- `items`：JSON 数组，如 `[{"id":1,"fields":["Speed","NowConn"]}]`，最多 500 项，每项最多 16 个字段。可用字段：`Speed`、`UploadRate`、`DownloadRate`、`Flow.InletFlow`、`Flow.ExportFlow`、`TotalFlow`、`ActualFlow`、`FlowRemain`、`NowConn`；隧道还有 `Flow.DirectIn`、`Flow.DirectOut`、`RunStatus`；客户端还有 `IsConnect`、`ConnectionHistory`、`LastOnlineTime`、`Link.Pipes`、`Link.PipeList`；隧道和域名转发还有 `Client.IsConnect`；隧道和客户端有 `Status`，域名转发有 `IsClose`。
 - `global`：只有 `resource=client` 且是管理员时可用，逗号分隔的 `In`、`Out`、`InBps`、`OutBps`。
 
 按资源归属和读取权限逐项过滤，不返回配置、密钥或名单。事件推送见 [Webhook](/guide/server/webhook.md)。

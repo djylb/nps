@@ -108,7 +108,7 @@ func (a *App) EditClient(c Context) {
 		CompressAlg:             compressAlg,
 		SchedulerDown:           requestEscapedString(c, "scheduler_down"),
 		SchedulerUp:             requestEscapedString(c, "scheduler_up"),
-		Shaping:                 requestBoolValue(c, "shaping"),
+		Shaping:                 requestOptionalBool(c, "shaping"),
 		Crypt:                   requestOptionalBool(c, "crypt"),
 		ConfigConnAllow:         requestBoolValue(c, "config_conn_allow"),
 		RateLimit:               requestIntValue(c, "rate_limit"),

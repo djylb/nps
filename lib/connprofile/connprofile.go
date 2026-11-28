@@ -152,6 +152,12 @@ type Candidate struct {
 	// Attempt names one (HTTP version, kind) of an http or https candidate
 	// (Attempts), "" for the candidate as written.
 	Attempt string
+
+	// Group is the position of the address as written in the profile, from
+	// 0: the candidates a type=auto address expanded to share it, any other
+	// candidate has one of its own. A group is the unit of a pipe pool: its
+	// pipes run over one of its candidates at a time, Count of them.
+	Group int
 }
 
 // Key identifies the candidate, or one of its attempts, within its profile.
@@ -258,6 +264,7 @@ func Parse(s, carrier string) ([]Candidate, error) {
 		carrier = "tcp"
 	}
 	var out []Candidate
+	group := 0
 	for raw := range strings.SplitSeq(s, "|") {
 		raw = strings.TrimSpace(raw)
 		if raw == "" {
@@ -269,9 +276,10 @@ func Parse(s, carrier string) ([]Candidate, error) {
 				return nil, fmt.Errorf("server candidate %q: %w", raw, err)
 			}
 			for _, a := range auto {
-				a.Index = len(out)
+				a.Index, a.Group = len(out), group
 				out = append(out, a)
 			}
+			group++
 			continue
 		}
 		var (
@@ -286,8 +294,9 @@ func Parse(s, carrier string) ([]Candidate, error) {
 		if err != nil {
 			return nil, fmt.Errorf("server candidate %q: %w", raw, err)
 		}
-		c.Index, c.Raw = len(out), raw
+		c.Index, c.Raw, c.Group = len(out), raw, group
 		out = append(out, c)
+		group++
 	}
 	if len(out) == 0 {
 		return nil, errors.New("server address is empty")
@@ -674,6 +683,38 @@ func MultiMembers(cands []Candidate) []Candidate {
 		}
 	}
 	return append(out, standby...)
+}
+
+// Groups splits cands into their groups (Candidate.Group), in the order
+// each group first appears, the candidates of a group in their order.
+func Groups(cands []Candidate) [][]Candidate {
+	var out [][]Candidate
+	at := map[int]int{}
+	for _, c := range cands {
+		i, ok := at[c.Group]
+		if !ok {
+			i = len(out)
+			at[c.Group] = i
+			out = append(out, nil)
+		}
+		out[i] = append(out[i], c)
+	}
+	return out
+}
+
+// MultiGroups returns the groups that carry pipes in multi mode
+// (MultiMembers), in the order the pools are built. The candidates of one
+// group share its parameters, so a group is in or out as a whole.
+func MultiGroups(cands []Candidate) [][]Candidate { return Groups(MultiMembers(cands)) }
+
+// PipeCount is how many pipes groups ask for together: Count per group,
+// whichever of its candidates carries them.
+func PipeCount(groups [][]Candidate) int {
+	n := 0
+	for _, g := range groups {
+		n += g[0].Count
+	}
+	return n
 }
 
 // Order returns the candidates in the order to try them: the one with key

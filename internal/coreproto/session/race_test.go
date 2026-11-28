@@ -62,7 +62,7 @@ func TestRaceBlackholedFirstThenSecondAfterStagger(t *testing.T) {
 		second = time.Since(start)
 		return succeed(ctx)
 	}
-	s, c, err := d.raceSet(context.Background(), splitGroups(d))
+	s, c, err := d.raceSet(context.Background(), splitGroups(d), "n")
 	if err != nil {
 		t.Fatal(err)
 	} else if s == nil || c.Carrier != "quic" {
@@ -74,7 +74,7 @@ func TestRaceBlackholedFirstThenSecondAfterStagger(t *testing.T) {
 }
 
 func splitGroups(d *Dialer) [][]connprofile.Candidate {
-	first, _ := d.raceGroups(d.attempts(d.cfg.Candidates), "n")
+	first, _, _ := d.raceGroups(d.attempts(d.cfg.Candidates), "n")
 	return first
 }
 
@@ -92,7 +92,7 @@ func TestRaceOneWinnerWhenSimultaneous(t *testing.T) {
 		return s, err
 	}
 	go func() { time.Sleep(3 * raceStagger); close(release) }()
-	if _, _, err := d.raceSet(context.Background(), splitGroups(d)); err != nil {
+	if _, _, err := d.raceSet(context.Background(), splitGroups(d), "n"); err != nil {
 		t.Fatal(err)
 	}
 	if n := commits.Load(); n != 1 {
@@ -116,7 +116,7 @@ func TestRaceHolderFailureLetsTheNextGo(t *testing.T) {
 		return succeed(ctx)
 	}
 	go func() { time.Sleep(2 * raceStagger); close(holder) }()
-	_, c, err := d.raceSet(context.Background(), splitGroups(d))
+	_, c, err := d.raceSet(context.Background(), splitGroups(d), "n")
 	if err != nil {
 		t.Fatal(err)
 	} else if c.Carrier != "quic" {
@@ -133,21 +133,21 @@ func TestAutoCacheAndStandbyOrder(t *testing.T) {
 		}
 		return out
 	}
-	g, _ := d.raceGroups(cands, "n")
+	g, _, _ := d.raceGroups(cands, "n")
 	if !slices.Equal(raw(g), []string{"tls", "quic", "wss", "https"}) {
 		t.Fatal(raw(g))
 	}
 	wss := g[2][0].Raw
-	d.autoOK[autoKey(wss, "n")] = true
-	if g, _ = d.raceGroups(cands, "n"); raw(g)[0] != "wss" {
+	d.noteTry(autoKey(wss, "n"), true)
+	if g, _, _ = d.raceGroups(cands, "n"); raw(g)[0] != "wss" {
 		t.Fatal(raw(g))
 	}
 	// Another network has no memory.
-	if g, _ = d.raceGroups(cands, "m"); raw(g)[0] != "tls" {
+	if g, _, _ = d.raceGroups(cands, "m"); raw(g)[0] != "tls" {
 		t.Fatal(raw(g))
 	}
 	withStandby := parseAuto(t, "auto://h:1?standby=true|tls://b:2")
-	first, standby := (&Dialer{autoOK: map[string]bool{}, autoDropped: map[string]bool{}}).raceGroups(connprofile.Attempts(withStandby), "n")
+	first, _, standby := newAutoDialer(t, "tls://x:1").raceGroups(connprofile.Attempts(withStandby), "n")
 	if len(first) != 1 || first[0][0].Addr != "b:2" || len(standby) != 2 {
 		t.Fatal(raw(first), raw(standby))
 	}
@@ -156,22 +156,15 @@ func TestAutoCacheAndStandbyOrder(t *testing.T) {
 // A session that broke right after connecting moves its entry to the back.
 func TestAutoQuickDropIsNotPreferred(t *testing.T) {
 	d := newAutoDialer(t, "auto://h:1")
+	d.network = func() string { return "n" }
 	cands := d.attempts(d.cfg.Candidates)
 	key := autoKey(cands[1].Raw, "n") // quic
-	d.autoOK[key] = true
+	d.noteTry(key, true)
 	start := d.now()
 	d.autoEnded(&clientSession{autoEntry: key, autoStart: start})
-	if d.autoOK[key] || !d.autoDropped[key] {
-		t.Fatal("a quick drop stayed good")
-	}
-	g, _ := d.raceGroups(cands, "n")
-	if g[len(g)-1][0].Raw != cands[1].Raw {
-		t.Fatal("dropped entry not last")
-	}
-	// A session past the window clears it.
-	d.autoEnded(&clientSession{autoEntry: key, autoStart: start.Add(-2 * autoDropWindow)})
-	if d.autoDropped[key] {
-		t.Fatal("still dropped")
+	first, cooling, _ := d.raceGroups(cands, "n")
+	if len(first) != 1 || len(cooling) != 1 || cooling[0][0].Raw != cands[1].Raw {
+		t.Fatal("dropped entry not in the later round")
 	}
 }
 

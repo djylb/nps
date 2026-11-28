@@ -81,6 +81,7 @@
                                     </select>
                                 </div>
                             </div>
+                            {{if .shaping_enabled}}
                             <details class="form-group" id="advanced_shaping">
                                 <summary class="control-label font-bold" langtag="word-advanced"></summary>
                                 <label class="control-label font-bold" langtag="word-shaping"></label>
@@ -91,6 +92,7 @@
                                     </select>
                                 </div>
                             </details>
+                            {{end}}
                         </div>
                     </details>
                     <details class="resource-section resource-advanced">
@@ -121,7 +123,7 @@
                             <div class="form-group" id="time_limit">
                                 <label class="control-label font-bold" langtag="word-timelimit"></label>
                                 <div class="col-sm-12">
-                                    <input class="form-control" id="time_limit_input" langtag="info-unrestricted" name="time_limit" placeholder="" type="text" value="{{.c.Flow.TimeLimit}}">
+                                    <input class="form-control" id="time_limit_input" langtag="info-unrestricted" name="time_limit" placeholder="" type="datetime-local" data-default="" value="{{if not .c.Flow.TimeLimit.IsZero}}{{.c.Flow.TimeLimit.Local.Format "2006-01-02T15:04"}}{{end}}">
                                     <span class="help-block m-b-none" langtag="info-timelimit"></span>
                                 </div>
                             </div>

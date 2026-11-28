@@ -186,7 +186,7 @@ func runProfiles(ctx context.Context, profiles []launch.Profile) error {
 	var wg sync.WaitGroup
 	for _, p := range profiles {
 		wg.Go(func() {
-			_, _ = p.Run(ctx, "", launch.Options{DisconnectTimeout: 30, P2PTimeout: 5})
+			_, _ = p.Run(ctx, "")
 		})
 	}
 	wg.Wait()

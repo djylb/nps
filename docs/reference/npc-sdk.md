@@ -13,7 +13,7 @@ CGO_ENABLED=1 go build -tags sdk -buildmode=c-shared -o npc_sdk.so ./cmd/npc/sdk
 ## 约定
 
 - 字符串参数是以 `\0` 结尾的 C 字符串；多个值用换行分隔，每行一个。
-- 返回 `char*` 的函数（`Version`、`LastError`、`Logs`）返回的字符串由库分配，调用方用完后应释放（`free`），不要反复调用后不管。
+- 返回 `char*` 的函数（`Version`、`LastError`、`Logs`）返回的字符串由库分配，调用方用完后用 `free` 释放。
 - 动态库加载时日志默认只写在内存里（最近 1000 条，级别 `trace`），不输出到屏幕或文件，用 `Logs` 取走。
 - 库内的客户端不自动重连：第一条连接结束后 `StartClient` 就返回，是否重连由调用方决定。
 
@@ -25,7 +25,7 @@ CGO_ENABLED=1 go build -tags sdk -buildmode=c-shared -o npc_sdk.so ./cmd/npc/sdk
 extern GoInt StartClient(char* launch, char* local);
 ```
 
-按 [`-launch` 和 `-L`](/guide/client/launch.md) 同一套规则启动，写法见 [npc 启动链接与 -L 语法](/reference/npc-launch.md)。会阻塞，直到连接结束才返回。
+按 [`-launch` 和 `-L`](/guide/client/launch.md) 同一套规则启动，写法见[启动链接与配置格式](/reference/npc-launch.md)。会阻塞，直到连接结束才返回。
 
 - `launch`：一个或多个 `-launch` 的值（`npc://` 链接、`@文件`、`http(s)://` 地址、base64 启动包），每行一个。
 - `local`：一个或多个 `-L` 的值，每行一个；没有本地访问传空字符串。有 `-L` 关联的连接只作访问者，没有的是普通客户端。
@@ -99,7 +99,7 @@ extern char* Logs();
 extern void SetDnsServer(char* dns);
 ```
 
-设置解析服务端域名用的 DNS，如 `8.8.8.8` 或 `8.8.8.8:53`。
+设置解析域名用的 DNS 服务器，如 `8.8.8.8` 或 `8.8.8.8:53`。
 
 ## 示例
 

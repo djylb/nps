@@ -195,3 +195,47 @@ func TestFormatLinkAuto(t *testing.T) {
 		t.Fatal(l, err)
 	}
 }
+
+// Each written address is a group: the candidates of an auto address share
+// one, and a link keeps auto alternatives as they were written.
+func TestGroupsAndAutoAltsRoundTrip(t *testing.T) {
+	l, err := ParseLink("npc://k@jp.example:443/pp?type=https&count=3&pipes=multi&alt=auto://127.0.0.1:5556/tun?count=2&alt=auto://h:5555/tun?count=2;dirs=up&alt=tls://h:1?dirs=down")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cands, err := Parse(l.Server, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	groups := Groups(cands)
+	if len(groups) != 4 || len(groups[1]) != 4 || len(groups[2]) != 4 || len(groups[3]) != 1 {
+		t.Fatalf("%d groups", len(groups))
+	}
+	for i, g := range groups {
+		for _, c := range g {
+			if c.Group != i {
+				t.Fatalf("%s in group %d, want %d", c.Raw, c.Group, i)
+			}
+		}
+	}
+	if n := PipeCount(MultiGroups(cands)); n != 3+2+2+1 {
+		t.Fatalf("%d pipes", n)
+	}
+	link, err := FormatLink("k", l.Server, "", "", l.Common)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := ParseLink(link)
+	if err != nil {
+		t.Fatal(link, err)
+	}
+	again, _ := Parse(back.Server, "")
+	if len(again) != len(cands) || !strings.HasPrefix(link, "npc://k@jp.example:443/pp?") {
+		t.Fatal(link)
+	}
+	for i := range cands {
+		if again[i].Raw != cands[i].Raw || again[i].Group != cands[i].Group {
+			t.Fatalf("%s: %s != %s", link, again[i].Raw, cands[i].Raw)
+		}
+	}
+}
