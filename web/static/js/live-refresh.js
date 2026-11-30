@@ -61,7 +61,8 @@
             stopped = true; clearTimeout(timer); if (pending && pending.abort) pending.abort();
         }).on('pageshow.npslive', function () { if (stopped) { stopped = false; enabled = true; failures = 0; label(); schedule(0); } });
         label(); schedule(3000);
-        return { eligible: eligible };
+        // now asks for fresh values at once, as when details open
+        return { eligible: eligible, now: function () { if (!stopped && enabled) schedule(0); } };
     };
     var dependencies = {
         Speed: ['Speed'], UploadRate: ['UploadRate'], DownloadRate: ['DownloadRate'],
@@ -130,9 +131,14 @@
         var table = $('#table'), serial = 0, cursor = 0;
         // a client's connection details change when it reconnects
         var deps = $.extend({}, dependencies, resource === 'client' ? {
-            Version: ['Version', 'CanUpdate'], Mode: ['Mode'], Addr: ['Addr'], LocalAddr: ['LocalAddr']
+            Version: ['Version', 'CanUpdate'], Mode: ['Mode'], Addr: ['Addr'], LocalAddr: ['LocalAddr'],
+            // the pipe columns all read the pipe list
+            PipeHealth: ['Link.PipeList'], PipeLoss: ['Link.PipeList'], PipeQDelay: ['Link.PipeList'],
+            PipePeerRx: ['Link.PipeList'], PipeHeld: ['Link.PipeList'], PipeIdle: ['Link.PipeList']
         } : {});
         table.on('load-success.bs.table page-change.bs.table search.bs.table sort.bs.table column-switch.bs.table expand-row.bs.table collapse-row.bs.table refresh.bs.table', function () { serial++; });
+        // an opened detail shows the row as last fetched: fetch its values now
+        table.on('expand-row.bs.table column-switch.bs.table', function () { if (live) live.now(); });
         function rowsOnScreen() {
             var data = table.bootstrapTable('getData'), rows = [];
             table.find('> tbody > tr[data-index]').each(function () {
@@ -140,7 +146,7 @@
             });
             return rows;
         }
-        npsAutoRefresh(function (eligible) {
+        var live = npsAutoRefresh(function (eligible) {
             if (!table.is(':visible')) return null;
             var rows = rowsOnScreen(), columns = table.bootstrapTable('getVisibleColumns').filter(function (column) { return !table.bootstrapTable('getOptions').cardView || column.cardVisible !== false; }), items = [];
             columns.forEach(function (column) {
@@ -182,9 +188,9 @@
                         if (cell.html() !== String(html)) cell.html(html).addClass('nps-live-changed');
                     });
                     entry.tr.next('.detail-view').find('[data-detail-column]').each(function () {
-                        var field = $(this).attr('data-detail-column'), deps = deps[field] || [];
+                        var field = $(this).attr('data-detail-column'), need = deps[field] || [];
                         var column = (table.bootstrapTable('getOptions').columns[0] || []).filter(function (c) { return c.field === field; })[0];
-                        if (!column || typeof column.formatter !== 'function' || !(field === 'TimeRemain' || deps.some(function (f) { return changed[f]; }))) return;
+                        if (!column || typeof column.formatter !== 'function' || !(field === 'TimeRemain' || need.some(function (f) { return changed[f]; }))) return;
                         var html = column.formatter.call(column, path(entry.row, field), entry.row, entry.index, field), cell = $(this).children('.detail-column-value');
                         if (cell.html() !== String(html)) cell.html(html).addClass('nps-live-changed');
                     });

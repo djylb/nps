@@ -37,7 +37,8 @@ func (a *App) LiveStatus(c Context) {
 	}
 	seen := map[int]bool{}
 	for _, it := range items {
-		if it.ID == 0 || seen[it.ID] || len(it.Fields) == 0 || len(it.Fields) > 16 {
+		// an item names each field it wants at most once: no more than exist
+		if it.ID == 0 || seen[it.ID] || len(it.Fields) == 0 || len(it.Fields) > len(allowed) {
 			c.RespondJSON(400, map[string]string{"error": "invalid item"})
 			return
 		}

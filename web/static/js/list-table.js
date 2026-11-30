@@ -116,6 +116,7 @@
         // a header click goes ascending, descending, then back to the default order
         if (options.sortReset === undefined) options.sortReset = true;
         table.bootstrapTable(options);
+        keepOpenDetails(table);
         // actions on the list reload its rows, keeping search, page, sort and open details
         window.npsRefresh = function () { npsRefreshTable(table); };
         if (opts.rowMenu) wireRowMenu(table, opts.rowMenu);
@@ -484,21 +485,37 @@
 
     // switchHtml is the on/off control of a row: a button with role switch
     // whose data attributes the page's click handler reads.
-    // npsRefreshTable reloads the rows of the current page and opens again
-    // the details that were open, found by entry id since a sort by a
-    // changing value (traffic, speed) may move them.
+    // npsRefreshTable reloads the rows of the current page; keepOpenDetails
+    // opens the details again.
     function npsRefreshTable(table) {
-        var data = table.bootstrapTable('getData'), open = {};
-        table.find('> tbody > tr.detail-view').each(function () {
-            var row = data[Number($(this).prev().attr('data-index'))];
-            if (row) open[row.Id] = true;
-        });
-        table.one('load-success.bs.table', function () {
-            table.bootstrapTable('getData').forEach(function (row, index) {
-                if (open[row.Id]) table.bootstrapTable('expandRow', index);
+        table.bootstrapTable('refresh', {silent: true});
+    }
+
+    // keepOpenDetails makes every reload of table (the refresh button, an
+    // action's in-place refresh) open again, with the new rows, the details
+    // that were open, found by entry id since a sort by a changing value may
+    // move them.
+    function keepOpenDetails(table) {
+        var open = null;
+        table.on('refresh.bs.table', function () {
+            var data = table.bootstrapTable('getData');
+            open = {};
+            table.find('> tbody > tr.detail-view').each(function () {
+                var row = data[Number($(this).prev().attr('data-index'))];
+                if (row) open[row.Id] = true;
             });
         });
-        table.bootstrapTable('refresh', {silent: true});
+        table.on('load-success.bs.table', function () {
+            if (!open) return;
+            var ids = open;
+            open = null;
+            table.bootstrapTable('getData').forEach(function (row, index) {
+                if (!ids[row.Id]) return;
+                // the table may keep a detail open itself, with the old content
+                table.bootstrapTable('collapseRow', index);
+                table.bootstrapTable('expandRow', index);
+            });
+        });
     }
 
     function switchHtml(on, data) {

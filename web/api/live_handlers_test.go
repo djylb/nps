@@ -135,6 +135,8 @@ func TestLiveStatusFieldsAndOwnership(t *testing.T) {
 // liveRuntime stands for the bridge: it reports a reconnected npc.
 type liveRuntime struct{ webservice.Runtime }
 
+func (liveRuntime) ClientConnected(int) bool         { return true }
+func (liveRuntime) ClientLink(int) *model.ClientLink { return &model.ClientLink{Pipes: "tls"} }
 func (liveRuntime) RefreshClientState(c *model.Client) {
 	c.Version, c.Mode, c.Addr, c.LocalAddr, c.CanUpdate = "0.35.7", "wss", "203.0.113.7", "10.0.0.2", true
 }
@@ -160,5 +162,22 @@ func TestLiveStatusClientConnectionFields(t *testing.T) {
 	app.LiveStatus(c)
 	if c.status != 400 {
 		t.Fatalf("a tunnel's Mode is its own, not live: %d", c.status)
+	}
+}
+
+// An opened client detail asks for every live field of the client at once;
+// that is one request, answered, not refused for its size.
+func TestLiveStatusAcceptsEveryClientField(t *testing.T) {
+	client := &model.Client{Id: 1, Flow: &model.Flow{}, Status: true}
+	app := &App{Services: webservice.Services{Authz: webservice.DefaultAuthorizationService{}, Runtime: liveRuntime{},
+		Clients: liveClients{clients: map[int]*model.Client{1: client}}}}
+	fields := []string{"Version", "CanUpdate", "Speed", "TotalFlow", "Status", "IsConnect", "LastOnlineTime", "Addr", "LocalAddr",
+		"Link.Pipes", "Link.InjectRejects", "NowConn", "Link.PipeList", "ConnectionHistory", "Mode", "UploadRate", "DownloadRate",
+		"Flow.InletFlow", "Flow.ExportFlow", "ActualFlow", "FlowRemain"}
+	items, _ := json.Marshal([]map[string]any{{"id": 1, "fields": fields}})
+	c := &liveContext{actor: AdminActorWithFallback("admin", "admin"), values: map[string]string{"resource": "client", "items": string(items)}}
+	app.LiveStatus(c)
+	if c.status != 200 {
+		t.Fatalf("%d fields: status %d %+v", len(fields), c.status, c.response)
 	}
 }
