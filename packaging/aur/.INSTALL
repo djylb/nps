@@ -1,0 +1,13 @@
+post_install() {
+  echo ""
+  echo "Installation complete."
+  echo "Configuration files are located in /etc/nps/conf"
+  echo ""
+}
+
+post_upgrade() {
+  echo ""
+  echo "Upgrade complete."
+  echo "Configuration files are located in /etc/nps/conf"
+  echo ""
+}

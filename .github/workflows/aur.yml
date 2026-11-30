@@ -1,0 +1,71 @@
+name: AUR
+
+# Publishes packaging/aur to the AUR package nps once a release has built
+# every asset. Any failing step stops the job before the push.
+on:
+  workflow_run:
+    workflows: [ Release ]
+    types: [ completed ]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release tag, e.g. v0.35.7'
+        required: true
+
+concurrency:
+  group: aur
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'release')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve the release
+        id: release
+        env:
+          TAG: ${{ inputs.version || github.event.workflow_run.head_branch }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::not a release tag: $TAG"; exit 1
+          fi
+          # only a published, non-prerelease release goes to the AUR
+          info=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease)
+          if [ "$(jq -r '.isDraft or .isPrerelease' <<<"$info")" != false ]; then
+            echo "::error::$TAG is a draft or prerelease"; exit 1
+          fi
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      # the packaging lives on the default branch, not in the tagged tree
+      - name: Checkout the packaging
+        uses: actions/checkout@v4
+
+      - name: Set the version
+        run: |
+          set -euo pipefail
+          sed -i -E "s/^pkgver=.*/pkgver=${{ steps.release.outputs.version }}/; s/^pkgrel=.*/pkgrel=1/" packaging/aur/PKGBUILD
+          grep -q "^pkgver=${{ steps.release.outputs.version }}$" packaging/aur/PKGBUILD
+
+      # updpkgsums fills the checksums, test builds the package with makepkg
+      # before anything is pushed
+      - name: Build and publish to the AUR
+        uses: KSXGitHub/github-actions-deploy-aur@v4.2.0
+        with:
+          pkgname: nps
+          pkgbuild: packaging/aur/PKGBUILD
+          assets: |
+            packaging/aur/nps.service
+            packaging/aur/npc.service
+            packaging/aur/.INSTALL
+          updpkgsums: true
+          test: true
+          commit_username: D-Jy
+          commit_email: duan@d-jy.net
+          ssh_private_key: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          commit_message: Update to ${{ steps.release.outputs.version }}
+          ssh_keyscan_types: rsa,ecdsa,ed25519
