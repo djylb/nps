@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release tag, e.g. v0.35.7'
+        description: 'Release tag (vX.Y.Z)'
         required: true
 
 concurrency:
