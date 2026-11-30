@@ -64,6 +64,7 @@ jobs:
             packaging/aur/.INSTALL
           updpkgsums: true
           test: true
+          test_flags: --clean --cleanbuild --syncdeps --noconfirm
           commit_username: D-Jy
           commit_email: duan@d-jy.net
           ssh_private_key: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
