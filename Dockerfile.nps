@@ -1,6 +1,6 @@
 FROM golang:latest AS builder
 # ARG GOPROXY=direct
-ARG GOPROXY=https://proxy.golang.org
+ARG GOPROXY=https://proxy.golang.org,direct
 WORKDIR /go/src/github.com/djylb/nps
 COPY . .
 RUN go mod edit -go=$(go version | awk '{print $3}' | sed 's/go//') && \
