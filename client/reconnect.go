@@ -3,10 +3,11 @@ package client
 import (
 	"context"
 	"errors"
-	"math/rand/v2"
 	"sync"
 	"time"
 
+	"github.com/djylb/lifecycle/backoff"
+	"github.com/djylb/lifecycle/rt"
 	"github.com/djylb/nps/internal/coreproto/coreapi"
 	"github.com/djylb/timeshim"
 )
@@ -36,8 +37,8 @@ const (
 // reconnect loop of the core protocol client; the session loop reports into
 // the Reconnect its context carries (WithReconnect).
 type Reconnect struct {
-	clock  timeshim.Clock
-	jitter func() float64 // in [0, 1)
+	clock timeshim.Clock
+	rnd   backoff.Source // the jitter
 
 	mu      sync.Mutex
 	fails   int       // failures in a row
@@ -49,7 +50,7 @@ type Reconnect struct {
 
 // NewReconnect returns the pacing of a profile that has not failed yet.
 func NewReconnect() *Reconnect {
-	return &Reconnect{clock: timeshim.Real, jitter: rand.Float64}
+	return &Reconnect{clock: timeshim.Real, rnd: rt.OSRand{}}
 }
 
 type reconnectKey struct{}
@@ -91,12 +92,14 @@ func (r *Reconnect) lastFailure() string {
 	return r.failure
 }
 
-// ended records how the session that came up last ended.
-func (r *Reconnect) ended(err error) {
+// ended records how the session that came up last ended and reports whether
+// it stayed up for reconnectStable.
+func (r *Reconnect) ended(err error) (stable bool) {
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.stable = !r.upAt.IsZero() && timeshim.Since(r.clock, r.upAt) >= reconnectStable
 	r.drained = errors.Is(err, coreapi.ErrDrained)
-	r.mu.Unlock()
+	return r.stable
 }
 
 // Delay returns the wait before the next attempt and counts the run that just
@@ -109,16 +112,11 @@ func (r *Reconnect) Delay() time.Duration {
 	if stable {
 		r.fails = 0
 		if drained {
-			return time.Duration(r.jitter() * float64(reconnectDrainWindow))
+			return time.Duration(r.rnd.Int64N(int64(reconnectDrainWindow)))
 		}
 	}
-	d := ReconnectFirst
-	for i := 0; i < r.fails && d < reconnectMax; i++ {
-		d *= 2
-	}
-	d = min(d, reconnectMax)
 	r.fails++
-	return d + time.Duration((r.jitter()*2-1)*reconnectJitter*float64(d))
+	return backoff.Config{Initial: ReconnectFirst, Max: reconnectMax, Jitter: reconnectJitter}.Delay(r.fails, r.rnd)
 }
 
 // Wait waits Delay. It returns false if ctx ended first.

@@ -20,12 +20,12 @@ import (
 // connections on demand and, while blocked, accepts no new ones.
 type cutProxy struct {
 	t       *testing.T
-	target  string
 	ln      net.Listener
-	mu      sync.Mutex
+	target  string
 	conns   []net.Conn
-	blocked bool
+	mu      sync.Mutex
 	wg      sync.WaitGroup
+	blocked bool
 }
 
 func newCutProxy(t *testing.T, target string) *cutProxy {
@@ -234,7 +234,9 @@ func TestResumeTimeoutEndsSession(t *testing.T) {
 	e.waitOnline()
 }
 
-// Every pipe of a multi-pipe session lost: the pools rejoin the same session.
+// Every pipe of a multi-pipe session lost: the controller repairs the same
+// session at once, without waiting for the cooldowns the outage left, and
+// restores both pipes (outage failures are provisional).
 func TestResumeMultiPipeAllLost(t *testing.T) {
 	e := startOpts(t, "tcp", Options{ResumeTimeout: 10 * time.Second}, rec(1, "key", true))
 	p := newCutProxy(t, e.addr)
@@ -260,9 +262,12 @@ func TestSuspendedEndsOnClientChange(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		rec  coreapi.ClientRecord
+		// dialFails: the old key has no handle, so the handshake fails at
+		// Resolve; a disabled client's is refused at Commit, after Dial.
+		dialFails bool
 	}{
-		{"disabled", coreapi.ClientRecord{ID: 1, VKey: "key", Crypt: true}},
-		{"key changed", coreapi.ClientRecord{ID: 1, VKey: "other-key", Enabled: true, Crypt: true}},
+		{"disabled", coreapi.ClientRecord{ID: 1, VKey: "key", Crypt: true}, false},
+		{"key changed", coreapi.ClientRecord{ID: 1, VKey: "other-key", Enabled: true, Crypt: true}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := startOpts(t, "tcp", Options{ResumeTimeout: 30 * time.Second}, rec(1, "key", true))
@@ -282,10 +287,16 @@ func TestSuspendedEndsOnClientChange(t *testing.T) {
 			p.block(false)
 			ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 			defer cancel()
-			if s2, err := d.Dial(ctx); err == nil {
-				_ = s2.Close()
-				<-s2.Done()
-				t.Fatal("refused key established a session")
+			err := dialRefused(t, d, ctx)
+			if tc.dialFails {
+				// no handle: not an auth close
+				if errors.Is(err, coreapi.ErrAuthClosed) {
+					t.Fatalf("refusal %v", err)
+				}
+				return
+			}
+			if !errors.Is(err, coreapi.ErrAuthClosed) {
+				t.Fatalf("refusal %v", err)
 			}
 		})
 	}
@@ -352,22 +363,26 @@ func TestNoResumeWhenDisabled(t *testing.T) {
 	}
 }
 
-// A redial goes to the next candidate when the last good one stays down, and
-// that one becomes the last good one.
+// A repair goes to the next candidate when the last good one stays down, and
+// that one becomes the last good one; the session stays the same.
 func TestRedialFailsOverCandidates(t *testing.T) {
 	e := startOpts(t, "tcp", Options{ResumeTimeout: 10 * time.Second}, rec(1, "key", true))
 	first, second := newCutProxy(t, e.addr), newCutProxy(t, e.addr)
 	d := e.resumeDialer("tcp://"+first.addr()+"|tcp://"+second.addr(), 10*time.Second, "")
-	e.dial(d)
-	s := e.waitOnline()
+	cs := e.dial(d)
+	e.waitOnline()
 	first.down()
-	suspendedSoon(t, s)
-	waitUntil(t, "resume", func() bool { return !s.Suspended() })
-	d.mu.Lock()
-	last := d.last
-	d.mu.Unlock()
-	if want := d.cfg.Candidates[1].Key(); last != want {
-		t.Fatalf("last good %q, want %q", last, want)
+	want := d.cfg.Candidates[1].Key()
+	waitUntil(t, "resume over the second", func() bool {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return d.last == want
+	})
+	e.noOffline()
+	select {
+	case <-cs.Done():
+		t.Fatalf("npc session ended: %v", cs.Err())
+	default:
 	}
 }
 
@@ -385,35 +400,44 @@ func TestResumeTimeoutSources(t *testing.T) {
 	}
 	s := &clientSession{d: d}
 	s.apply(1, wire.Snapshot{Session: wire.SessionOptions{ResumeMs: 1500}})
-	cfg := d.sessionConfig(s)
-	if cfg.ResumeTimeout != 1500*time.Millisecond || cfg.Redial == nil {
-		t.Fatalf("from CONFIG: %v, redial %v", cfg.ResumeTimeout, cfg.Redial != nil)
+	if cfg := d.sessionConfig(s); cfg.ResumeTimeout != 1500*time.Millisecond {
+		t.Fatalf("from CONFIG: %v", cfg.ResumeTimeout)
 	}
 	d = e.resumeDialer(e.addr, -1, "")
-	if cfg := d.sessionConfig(&clientSession{d: d}); cfg.ResumeTimeout != 0 || cfg.Redial != nil {
-		t.Fatalf("disabled: %v, redial %v", cfg.ResumeTimeout, cfg.Redial != nil)
-	}
-	d = e.resumeDialer(e.addr, 7*time.Second, connprofile.PipesMulti)
-	if cfg := d.sessionConfig(&clientSession{d: d}); cfg.Redial != nil {
-		t.Fatal("multi-pipe sessions have their pools, not Redial")
+	if cfg := d.sessionConfig(&clientSession{d: d}); cfg.ResumeTimeout != 0 {
+		t.Fatalf("disabled: %v", cfg.ResumeTimeout)
 	}
 }
 
-// §3.2 for a redial: a Bound try that may fall back is followed by Sealed.
-func TestRedialModeFallsBack(t *testing.T) {
-	d := NewDialer(DialConfig{VKey: "key"})
-	s := &clientSession{d: d}
-	c := connprofile.Candidate{Addr: "a:1", Carrier: "tls"}
-	ca := carrier{secure: true, network: "n"}
+// §3.2 for the joins of the controller: a Bound try that may fall back is
+// followed by Sealed on the next carrier of that attempt, and a Sealed join
+// after it records that Bound fails there; the first pipe keeps its mode.
+func TestJoinModeFallsBack(t *testing.T) {
+	d := NewDialer(DialConfig{VKey: "key", Candidates: []connprofile.Candidate{{Addr: "a:1", Carrier: "tls", Raw: "tls://a:1", Count: 1}}})
+	s := &clientSession{d: d, mode: zmux.RecordSealed}
+	k, err := newKeeper(s, d.cfg.Candidates[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer k.close()
+	s.keep = k
+	label := d.cfg.Candidates[0].Key()
+	k.nets[label], k.secure[label] = "n", true
+	in := zmux.RecordPolicyInput{Label: label}
 	for i, want := range []zmux.RecordMode{zmux.RecordBound, zmux.RecordSealed, zmux.RecordBound} {
-		s.planRedial(c, ca)
-		if got := s.redialRecord(zmux.RecordPolicyInput{}); got != want {
+		if got := s.recordMode(in); got != want {
 			t.Fatalf("try %d: mode %v, want %v", i, got, want)
 		}
 	}
-	s.redialDone()
-	s.planRedial(c, ca)
-	if got := s.redialRecord(zmux.RecordPolicyInput{}); got != zmux.RecordBound {
-		t.Fatalf("after a resume: %v", got)
+	if got := s.recordMode(zmux.RecordPolicyInput{Label: label, IsFirstPipe: true}); got != zmux.RecordSealed {
+		t.Fatalf("first pipe: %v", got)
+	}
+	k.bound[label] = boundSealed
+	d.mu.Lock()
+	d.noteBoundFailedLocked(label + "|n") // what joinReport does for it
+	d.mu.Unlock()
+	delete(k.bound, label)
+	if got := s.recordMode(in); got != zmux.RecordSealed {
+		t.Fatalf("after a failed Bound: %v", got)
 	}
 }

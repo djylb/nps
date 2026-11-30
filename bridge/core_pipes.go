@@ -3,9 +3,11 @@ package bridge
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 
+	"github.com/djylb/nps/internal/coreproto/coreapi"
 	"github.com/djylb/nps/lib/model"
 )
 
@@ -20,15 +22,16 @@ func (s *Bridge) ClientLink(id int) *model.ClientLink {
 	}
 	var carriers, records []string
 	var list []model.PipeStat
+	var rejects uint64
 	found := false
 	for _, node := range v.(*Client).nodeList() {
 		if cs := node.coreSession(); cs != nil {
 			found = true
 			for _, p := range cs.Pipes() {
 				carriers = append(carriers, p.Carrier)
-				list = append(list, model.PipeStat{Carrier: p.Carrier, RTTMs: p.RTT.Milliseconds(), UpSec: int64(p.Attached.Seconds()),
-					Sent: p.Sent, Received: p.Received, Rate: p.Rate, Standby: p.Standby})
+				list = append(list, pipeStat(p))
 			}
+			rejects += cs.InjectionRejects()
 			if r := cs.Record(); !slices.Contains(records, r) {
 				records = append(records, r)
 			}
@@ -38,7 +41,21 @@ func (s *Bridge) ClientLink(id int) *model.ClientLink {
 		return nil
 	}
 	slices.Sort(records)
-	return &model.ClientLink{Pipes: pipeSummary(carriers), PipeList: list, Records: records}
+	return &model.ClientLink{Pipes: pipeSummary(carriers), PipeList: list, Records: records, InjectRejects: rejects}
+}
+
+// pipeStat is p for the web pages: -1 for a loss or peer rate not known.
+func pipeStat(p coreapi.PipeInfo) model.PipeStat {
+	st := model.PipeStat{Carrier: p.Carrier, RTTMs: p.RTT.Milliseconds(), UpSec: int64(p.Attached.Seconds()),
+		Sent: p.Sent, Received: p.Received, Rate: p.Rate, Standby: p.Standby, Health: p.Health, HealthReason: p.HealthReason,
+		LossPct: -1, QDelayMs: p.QueueDelay.Milliseconds(), PeerRx: -1, Held: p.Held, IdleSec: int64(p.Idle.Seconds())}
+	if p.HasLoss {
+		st.LossPct = math.Round(p.Loss*1000) / 10
+	}
+	if p.HasPeerRx {
+		st.PeerRx = int64(min(p.PeerRx, math.MaxInt64))
+	}
+	return st
 }
 
 // pipeSummary counts carriers: "tls×2 + quic", the most used first, ties by

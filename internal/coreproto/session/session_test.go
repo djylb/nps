@@ -46,14 +46,14 @@ func rec(id int, vkey string, crypt bool) coreapi.ClientRecord {
 type env struct {
 	t        *testing.T
 	a        *Acceptor
-	addr     string
-	carrier  string
+	ctx      context.Context
 	online   chan *serverSession
 	offline  chan string
 	failed   chan coreapi.AuthFailure
 	legacy   chan []byte
 	fallback chan []byte
-	ctx      context.Context
+	addr     string
+	carrier  string
 }
 
 func testCert(t *testing.T) tls.Certificate {
@@ -416,9 +416,10 @@ func TestTrustedRefusedForCryptOnClient(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	start := time.Now()
-	if s, err := d.Dial(ctx); err == nil {
-		_ = s.Close()
-		t.Fatal("Trusted accepted")
+	err := dialRefused(t, d, ctx)
+	var ae *zmux.ApplicationError
+	if !errors.As(err, &ae) || uint64(ae.ErrorCode) != wire.CodeUnsupported || !errors.Is(err, coreapi.ErrRefused) {
+		t.Fatalf("refusal %v", err)
 	}
 	if time.Since(start) > 2500*time.Millisecond {
 		t.Fatalf("took %v: a refused Trusted must close at once", time.Since(start))
@@ -437,10 +438,10 @@ func TestAllowJoinMode(t *testing.T) {
 	a := &Acceptor{table: newHandleTable(memStore{rec(1, "a", true), rec(2, "b", false)})}
 	peer := func(id int) *seal.Peer { return &seal.Peer{Value: &ticket{client: id}} }
 	for _, c := range []struct {
-		m    zmux.RecordMode
 		id   int
+		m    zmux.RecordMode
 		want bool
-	}{{zmux.RecordSealed, 1, true}, {zmux.RecordBound, 1, true}, {zmux.RecordTrusted, 1, false}, {zmux.RecordTrusted, 2, true}, {zmux.RecordUnmanaged, 2, false}} {
+	}{{1, zmux.RecordSealed, true}, {1, zmux.RecordBound, true}, {1, zmux.RecordTrusted, false}, {2, zmux.RecordTrusted, true}, {2, zmux.RecordUnmanaged, false}} {
 		if got := a.allowJoinMode(zmux.RecordPolicyInput{}, c.m, peer(c.id)); got != c.want {
 			t.Errorf("mode %v client %d: %v", c.m, c.id, got)
 		}
@@ -719,6 +720,25 @@ func mustHandle(t *testing.T, vkey string) []byte {
 	return h
 }
 
+// dialRefused dials a client the server refuses at Commit and returns the
+// refusal. The server's close follows its last handshake bytes, so the client
+// sees it either as the end of Dial or as the end of the session Dial made.
+func dialRefused(t *testing.T, d *Dialer, ctx context.Context) error {
+	t.Helper()
+	s, err := d.Dial(ctx)
+	if err != nil {
+		return err
+	}
+	select {
+	case <-s.Done():
+		return s.Err()
+	case <-time.After(3 * time.Second):
+		_ = s.Close()
+		t.Fatal("refused client kept its session")
+		return nil
+	}
+}
+
 func TestDisabledClientRefused(t *testing.T) {
 	r := rec(3, "key-3", true)
 	r.Enabled = false
@@ -727,9 +747,10 @@ func TestDisabledClientRefused(t *testing.T) {
 	defer cancel()
 	d := e.dialer("key-3")
 	d.cfg.Timeout = time.Second
-	if s, err := d.Dial(ctx); err == nil {
-		_ = s.Close()
-		t.Fatal("disabled client connected")
+	err := dialRefused(t, d, ctx)
+	var ae *zmux.ApplicationError
+	if !errors.As(err, &ae) || uint64(ae.ErrorCode) != wire.CodeAuth || ae.ErrorMessage != "disabled" || !errors.Is(err, coreapi.ErrAuthClosed) {
+		t.Fatalf("refusal %v", err)
 	}
 	select {
 	case f := <-e.failed:

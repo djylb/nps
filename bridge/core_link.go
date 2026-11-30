@@ -3,7 +3,6 @@ package bridge
 import (
 	"context"
 	"errors"
-	"fmt"
 	"math"
 	"net"
 	"net/netip"
@@ -14,8 +13,8 @@ import (
 	"time"
 
 	"github.com/djylb/byterate"
+	"github.com/djylb/holepunch"
 	"github.com/djylb/holepunch/coord"
-	"github.com/djylb/holepunch/protocol"
 	"github.com/djylb/nps/internal/coreproto/coreapi"
 	"github.com/djylb/nps/lib/conn"
 	"github.com/djylb/nps/lib/logevent"
@@ -240,6 +239,9 @@ func (l *pipeLimiter) TryAcquire(minBytes, maxBytes int64) (int64, error) {
 	return n, err
 }
 
+// MaxBurstBytes is -1: Acquire takes the burst when it is less than minBytes.
+func (l *pipeLimiter) MaxBurstBytes() int64 { return -1 }
+
 func (l *pipeLimiter) Refund(n int64) {
 	if n <= 0 {
 		return
@@ -317,51 +319,46 @@ func scopeOfACL(mode int, rules string) string {
 }
 
 // coreCoordinate runs one punch of the core protocol over its control
-// streams, on the same coordinator as the old protocol's.
+// streams, which the core session already secures, on the same host as the
+// old protocol's.
 func (s *Bridge) coreCoordinate(ctx context.Context, p coreapi.PunchPair) {
-	defer func() {
-		_ = p.Visitor.Close()
-		_ = p.Provider.Close()
-	}()
 	svc := s.p2p.Load()
 	if svc == nil {
+		_ = p.Visitor.Close()
+		_ = p.Provider.Close()
 		return
 	}
-	opts := coord.SessionOptions{
-		ClientKeys:     [2]string{"client:" + strconv.Itoa(p.VisitorID), "client:" + strconv.Itoa(p.ProviderID)},
-		InitiatorProbe: svc.spec(conn.NewConn(p.Visitor), p.ServerAddr, true),
-		ResponderProbe: svc.spec(conn.NewConn(p.Provider), "", true),
-		Labels: map[string]string{
-			"task":     strconv.Itoa(p.Tunnel),
-			"visitor":  strconv.Itoa(p.VisitorID),
-			"provider": strconv.Itoa(p.ProviderID),
-		},
-	}
-	if p.Background {
-		opts.Mode = protocol.ModeBackground
-	}
-	cs, err := svc.co.NewSession(opts)
+	l := p2pLabels{tunnel: p.Tunnel, visitor: p.VisitorID, server: p.ProviderID}
+	// visitorSig is the visitor's signal: Host.Open consumes (closes) it on
+	// every outcome, so from the call on the host owns it; until then this
+	// function.
+	visitorSig := holepunch.StreamSignal(p.Visitor)
+	visitorOwned := false
+	defer func() {
+		if !visitorOwned {
+			_ = visitorSig.Close()
+		}
+	}()
+	visitor := coord.Peer{ID: holepunch.PeerID("client:" + strconv.Itoa(p.VisitorID)), Signal: visitorSig,
+		Addresses: p2pAddrs(p.Visitor, p.ServerAddr, true)}
+	pp, release, err := svc.open(ctx, visitor, "client:"+strconv.Itoa(p.ProviderID), p.Background)
+	visitorOwned = true
 	if err != nil {
-		log.Debug("punch not started", "tunnel", p.Tunnel, "err", err)
+		_ = p.Provider.Close()
+		svc.report(l, coord.PairResult{}, err)
 		return
 	}
-	if err := attachBoth(cs, p); err != nil {
-		log.Debug("punch not attached", "tunnel", p.Tunnel, "err", err)
-		cs.Abort(protocol.ReasonPeerOffline, err.Error())
-		return
-	}
-	select {
-	case <-cs.Done():
-	case <-ctx.Done():
-	}
-}
-
-func attachBoth(cs *coord.Session, p coreapi.PunchPair) error {
-	if err := cs.Attach(protocol.RoleInitiator, p.Visitor, coord.AttachOptions{Security: protocol.ControlSecurityDeclared}); err != nil {
-		return fmt.Errorf("visitor: %w", err)
-	}
-	if err := cs.Attach(protocol.RoleResponder, p.Provider, coord.AttachOptions{Security: protocol.ControlSecurityDeclared}); err != nil {
-		return fmt.Errorf("provider: %w", err)
-	}
-	return nil
+	defer release()
+	// providerSig is consumed (closed) by PendingPair.Join; until the call
+	// this function owns it.
+	providerSig := holepunch.StreamSignal(p.Provider)
+	providerOwned := false
+	defer func() {
+		if !providerOwned {
+			_ = providerSig.Close()
+		}
+	}()
+	res, err := pp.Join(providerSig, coord.JoinOptions{Addresses: p2pAddrs(p.Provider, "", true)})
+	providerOwned = true
+	svc.report(l, res, err)
 }

@@ -131,3 +131,34 @@ func TestLiveStatusFieldsAndOwnership(t *testing.T) {
 		}
 	}
 }
+
+// liveRuntime stands for the bridge: it reports a reconnected npc.
+type liveRuntime struct{ webservice.Runtime }
+
+func (liveRuntime) RefreshClientState(c *model.Client) {
+	c.Version, c.Mode, c.Addr, c.LocalAddr, c.CanUpdate = "0.35.7", "wss", "203.0.113.7", "10.0.0.2", true
+}
+
+// A reconnect changes the version, carrier and addresses of a client; the
+// live status reads them as the bridge knows them now, for clients only.
+func TestLiveStatusClientConnectionFields(t *testing.T) {
+	client := &model.Client{Id: 1, Version: "0.35.6", Mode: "tcp", Flow: &model.Flow{}, Status: true}
+	app := &App{Services: webservice.Services{Authz: webservice.DefaultAuthorizationService{}, Runtime: liveRuntime{},
+		Clients: liveClients{clients: map[int]*model.Client{1: client}},
+		Index:   liveIndex{tunnels: map[int]*model.Tunnel{10: {Id: 10, Client: client, Flow: client.Flow}}}}}
+	c := &liveContext{actor: AdminActorWithFallback("admin", "admin"), values: map[string]string{"resource": "client",
+		"items": `[{"id":1,"fields":["Version","CanUpdate","Mode","Addr","LocalAddr"]}]`}}
+	app.LiveStatus(c)
+	if c.status != 200 {
+		t.Fatalf("status %d: %+v", c.status, c.response)
+	}
+	row := c.response.(map[string]any)["rows"].([]map[string]any)[0]
+	if row["Version"] != "0.35.7" || row["CanUpdate"] != true || row["Mode"] != "wss" || row["Addr"] != "203.0.113.7" || row["LocalAddr"] != "10.0.0.2" {
+		t.Fatalf("connection fields: %+v", row)
+	}
+	c = &liveContext{actor: AdminActorWithFallback("admin", "admin"), values: map[string]string{"resource": "tunnel", "items": `[{"id":10,"fields":["Mode"]}]`}}
+	app.LiveStatus(c)
+	if c.status != 400 {
+		t.Fatalf("a tunnel's Mode is its own, not live: %d", c.status)
+	}
+}

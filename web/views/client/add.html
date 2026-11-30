@@ -40,7 +40,6 @@
                                         <option langtag="word-compressoff" value="0"></option>
                                         <option value="snappy">snappy</option>
                                         <option value="zstd">zstd</option>
-                                        <option value="flate">flate</option>
                                     </select>
                                 </div>
                             </div>
@@ -271,6 +270,8 @@
                             updateRegisterLink();
                             refreshResourceSections($("form.resource-form"));
                         });
+                        // a new client goes straight to its launch command
+                        window.npsAddedURL = function (id) { return '{{.web_base_url}}/client/launch?id=' + id; };
                     </script>
                     <div class="hr-line-dashed"></div>
                     <div class="form-group">

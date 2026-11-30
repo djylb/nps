@@ -16,9 +16,11 @@ func (s *serverSession) CanUpdate() bool { return s.t.hello.HasCap(wire.CapUpdat
 
 // ShapingStats implements coreapi.Session.
 func (s *serverSession) ShapingStats() coreapi.ShapingStats {
-	st := s.zc.ShapingStats()
-	return coreapi.ShapingStats{Wire: st.WireSpent, Stall: st.StallSpent, Injected: st.Injected,
-		Clamped: st.Clamped, InjectDropped: st.InjectDropped, Faults: st.Faults}
+	st, m := s.zc.ShapingStats(), s.zc.ShapingMeters()
+	// Wire counts every byte the shaping added: record padding and cover
+	// plus the handshake padding.
+	return coreapi.ShapingStats{Wire: m.ConsumedBytes + m.Handshake.ConsumedBytes, Stall: st.StallSpent, Injected: st.Injections.Accepted,
+		Clamped: st.Clamped, InjectDropped: st.Injections.Rejected, Faults: st.Faults}
 }
 
 // RequestUpdate implements coreapi.Session (§6).

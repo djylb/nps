@@ -4,11 +4,11 @@ import (
 	"context"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/djylb/netx"
 	"github.com/djylb/nps/lib/netaddr"
 	"github.com/djylb/nps/lib/textutil"
 )
@@ -36,15 +36,15 @@ const (
 //  4. the host's outbound address for the wildcards of p2p_ip, asked again
 //     for every session: IPv4 for 0.0.0.0, IPv6 for ::.
 //
-// Automatic candidates that are loopback or link-local are dropped.
-//
 // The families are those p2p_ip names (by address, wildcard or resolved
-// name), both when p2p_ip is empty, which detects both. Every candidate is
-// announced, as its own observer group, up to natprobe's limits, which keep
-// the first: a client probes them all and an unreachable one costs nothing
-// but its probes. For a client at a public address, candidates that are not
-// public (netx.IsGlobal) go last: behind a port mapping or a 1:1
-// NAT they are this host's view, not the client's.
+// name), both when p2p_ip is empty, which detects both. The coordinator
+// announces the candidates, each as its own observer group, after the
+// host's public interface addresses and up to the protocol's limits, which
+// keep the first: a client probes them all and an unreachable one costs
+// nothing but its probes. It drops loopback and link-local addresses and,
+// for a client at a public address, puts those that are not public last:
+// behind a port mapping or a 1:1 NAT they are this host's view, not the
+// client's.
 type p2pAnnouncer struct {
 	p2pIP  string
 	lookup func(ctx context.Context, host string) ([]netip.Addr, error)
@@ -161,59 +161,24 @@ func (a *p2pAnnouncer) detected(wildcards []netip.Addr) []netip.Addr {
 }
 
 // candidates lists the addresses one client may probe the observers at, in
-// order of preference. reported is the server address the client says it
-// connected to, used when trusted; client and local are the addresses of its
-// control connection as this server sees them. Loopback and link-local
-// addresses are kept from p2p_ip alone, where the operator wrote them.
-func (a *p2pAnnouncer) candidates(ctx context.Context, reported string, trusted bool, client, local net.Addr) []netip.Addr {
+// order of preference: those of p2p_ip, then reported, the server address
+// the client says it connected to (zero when it cannot be trusted), local,
+// the address of its control connection on this server, the source address
+// this host sends to client from and the detected addresses. Addresses of
+// other families than p2p_ip allows are left out. The library drops
+// repeated, loopback and link-local addresses and, for a client at a public
+// address, puts those that are not public last.
+func (a *p2pAnnouncer) candidates(ctx context.Context, reported, client, local netip.Addr) []netip.Addr {
 	configured, wildcards, families := a.configured(ctx)
-	clientIP := addrIP(client)
-	var auto []netip.Addr
-	if ip, err := netip.ParseAddr(reported); trusted && err == nil {
-		auto = append(auto, ip)
-	}
-	auto = append(auto, addrIP(local), a.egress(clientIP))
-	auto = append(auto, a.detected(wildcards)...)
-	return orderCandidates(configured, auto, clientIP, families)
-}
-
-// orderCandidates joins the explicit and the automatic candidates, drops
-// unusable and repeated addresses, those of other families than allowed
-// and, among the automatic ones, loopback and link-local addresses, which
-// no other host reaches; zones are dropped. For a client at a public
-// address the candidates that are not public go last, keeping the order
-// otherwise.
-func orderCandidates(explicit, auto []netip.Addr, client netip.Addr, families [2]bool) []netip.Addr {
-	var near, far []netip.Addr
-	seen := make(map[netip.Addr]bool)
-	clientPublic := p2pPublic(client)
-	add := func(c netip.Addr, automatic bool) {
+	all := slices.Concat(configured, []netip.Addr{reported, local, a.egress(client)}, a.detected(wildcards))
+	out := all[:0]
+	for _, c := range all {
 		c = c.Unmap().WithZone("")
-		switch {
-		case !c.IsValid() || c.IsUnspecified() || c.IsMulticast() || seen[c] || !families[p2pFamily(c)]:
-			return
-		case automatic && (c.IsLoopback() || c.IsLinkLocalUnicast()):
-			return
-		}
-		seen[c] = true
-		if clientPublic && !p2pPublic(c) {
-			far = append(far, c)
-		} else {
-			near = append(near, c)
+		if c.IsValid() && !c.IsUnspecified() && !c.IsMulticast() && families[p2pFamily(c)] {
+			out = append(out, c)
 		}
 	}
-	for _, c := range explicit {
-		add(c, false)
-	}
-	for _, c := range auto {
-		add(c, true)
-	}
-	return append(near, far...)
-}
-
-// p2pPublic reports whether a is a public address.
-func p2pPublic(a netip.Addr) bool {
-	return a.IsValid() && netx.IsGlobal(a)
+	return out
 }
 
 func addrIP(a net.Addr) netip.Addr {

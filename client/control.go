@@ -44,6 +44,7 @@ func StartFromFile(pCtx context.Context, path string) error {
 	netaddr.SetCustomDNS(cnf.CommonConfig.DnsServer)
 
 	clock.SetNtpServer(cnf.CommonConfig.NtpServer)
+	SetUpdateMirrors(cnf.CommonConfig.UpdateMirrors)
 	if cnf.CommonConfig.NtpInterval > 0 {
 		clock.SetNtpInterval(time.Duration(cnf.CommonConfig.NtpInterval) * time.Minute)
 	}

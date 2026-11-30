@@ -46,7 +46,7 @@ func TestDecodeRules(t *testing.T) {
 }
 
 func TestHelloRoundTripAndC1(t *testing.T) {
-	in := Hello{Caps: []uint64{1, 2}, CompressAlgs: []uint64{CompressFlate}, Label: "box", Agent: "npc"}
+	in := Hello{Caps: []uint64{1, 2}, CompressAlgs: []uint64{CompressZstd}, Label: "box", Agent: "npc"}
 	got, err := ParseHello(AppendHello(nil, &in))
 	if err != nil || got.Agent != "npc" || got.Label != "box" || !got.HasCap(2) || len(got.CompressAlgs) != 1 {
 		t.Fatalf("%+v %v", got, err)

@@ -146,7 +146,7 @@ func newProxyEnv(t *testing.T, o envOptions) *proxyEnv {
 		tlsNextProtos:      []string{"h2", "http/1.1"},
 		ticketKeys:         [][32]byte{{1}},
 	}
-	https.httpsServer = https.NewServer(0, "https")
+	https.httpsServer = https.newServer(0)
 	hp.HttpsServer = https
 
 	var wg sync.WaitGroup
@@ -774,7 +774,7 @@ func TestDiffRedirectURL(t *testing.T) {
 	e.addHost("rewritten.test", b.addr, func(h *model.Host) {
 		h.RedirectURL = "https://target.example${request_path}"
 		h.Location = "/old"
-		h.PathRewrite = "/new"
+		h.PathTemplate = "/new${suffix}"
 	})
 	e.addHost("literal.test", b.addr, func(h *model.Host) { h.RedirectURL = " https://static.example/a?x=1&amp;y=2 " })
 
@@ -818,12 +818,12 @@ func TestDiffRewrites(t *testing.T) {
 		h.HeaderChange = rules
 		h.RespHeaderChange = "X-Resp: ${status_code}\nX-Backend: ${unset}"
 		h.Location = "/api"
-		h.PathRewrite = "/v2"
+		h.PathTemplate = "/v2${suffix}"
 	})
 	e.addHost("rwcompat.test", b.addr, func(h *model.Host) {
 		h.HeaderChange = rules
 		h.Location = "/api"
-		h.PathRewrite = "/v2"
+		h.PathTemplate = "/v2${suffix}"
 		h.CompatMode = true
 	})
 
@@ -861,7 +861,7 @@ func TestDiffRewrites(t *testing.T) {
 		h.HostChange = "inner.example"
 		h.HeaderChange = "X-Test: ws-${request_path}"
 		h.Location = "/sock"
-		h.PathRewrite = "/ws"
+		h.PathTemplate = "/ws${suffix}"
 	})
 	c, br, resp := e.wsDial("rwws.test", "/sock", nil, false)
 	if resp.StatusCode != 101 || resp.Header.Get("X-Got-host") != "inner.example" || resp.Header.Get("X-Got-path") != "/ws" ||

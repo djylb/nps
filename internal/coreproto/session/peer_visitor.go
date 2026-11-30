@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/djylb/lifecycle/backoff"
 	"github.com/djylb/nps/internal/coreproto/coreapi"
 	"github.com/djylb/nps/internal/coreproto/wire"
 	"github.com/quic-go/quic-go"
@@ -330,8 +331,12 @@ type visitorLink struct {
 	direct   *coreapi.DirectPath
 	upSince  time.Time           // the direct path up, continuously
 	upPath   *coreapi.DirectPath // the path that was up
-	backoff  time.Duration
+	backoff  *backoff.Backoff    // between failed punches, reset by a direct path
 	nextTry  time.Time
+
+	// suspended: the session lost every pipe and waits for one (rejoin);
+	// rejoining: a rejoin runs.
+	suspended, rejoining atomic.Bool
 }
 
 func (l *visitorLink) ended() bool {
@@ -407,7 +412,8 @@ func (v *Visitor) makeLink(ctx context.Context) (_ *visitorLink, err error) {
 		return nil, err
 	}
 	_ = lc.SetReadDeadline(time.Time{})
-	l := &visitorLink{v: v, id: r.LinkID, mode: r.ConnMode, key: r.LinkKey}
+	l := &visitorLink{v: v, id: r.LinkID, mode: r.ConnMode, key: r.LinkKey,
+		backoff: backoff.New(backoff.Config{Initial: 2 * time.Second, Max: punchMaxBackoff}, nil)}
 	if r.ServerExit {
 		l.exit, l.exitSession = lc, s
 		l.exitDone = make(chan struct{})
@@ -485,7 +491,7 @@ func (l *visitorLink) start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	shape := l.v.cfg.Outer.d.nestedShaping()
+	shape := l.v.cfg.Outer.d.nestedShaping(zmux.RoleClient)
 	q, err := seal.Establish(ctx, pipe, &seal.ClientConfig{Shaper: shape.slot.handshake, Anchor: &anchor{}, RecordMode: mode, Handle: handle, PSK: psk, MaxAppData: wire.MaxHelloRecv,
 		AppData: func(_ context.Context, r seal.AppDataRequest) ([]byte, error) {
 			if r.Message == 3 {
@@ -499,7 +505,6 @@ func (l *visitorLink) start(ctx context.Context) error {
 	}
 	l.peerAlgs = peerCompressAlgs(q)
 	cfg := shape.configure(nestedConfig(l.v.cfg.Outer.d.cfg.MaxLanes))
-	cfg.Redial = l.redial
 	zc, err := zmux.Start(ctx, q, zmux.RoleClient, cfg)
 	if err != nil {
 		l.closeDirect()
@@ -508,6 +513,9 @@ func (l *visitorLink) start(ctx context.Context) error {
 	shape.attach(zc)
 	l.zc, l.shape = zc, shape
 	l.ctx, l.cancel = context.WithCancel(l.v.ctx)
+	if err := zc.HandleEvents(l.event); err != nil {
+		log.Debug("nested events not watched", "link", l.id, "err", err)
+	}
 	if err := rejectStreams(zc, func(wire.Op) bool { return false }); err != nil {
 		log.Debug("nested streams not refused", "link", l.id, "err", err)
 	}
@@ -634,13 +642,75 @@ func (l *visitorLink) closeDirect() {
 	}
 }
 
-// redial gives zmux a pipe when the session has none in a direction: a relay,
-// or in direct mode a new punch (§9.4a).
-func (l *visitorLink) redial(ctx context.Context, _ zmux.Direction) (zmux.PipeIO, error) {
-	if l.mode == wire.ConnDirect || l.relayOff.Load() {
-		return l.punch(ctx, false)
+// rejoinFirst and rejoinMax bound the wait between the tries of a rejoin.
+const (
+	rejoinFirst = time.Second
+	rejoinMax   = 10 * time.Second
+)
+
+// event follows the suspension of the nested session (zmux.Conn.HandleEvents:
+// one at a time): zmux dials nothing for it, so the link rejoins by itself.
+func (l *visitorLink) event(ev zmux.Event) {
+	switch ev.Kind {
+	case zmux.EventSessionSuspended:
+		l.suspended.Store(true)
+		l.startRejoin()
+	case zmux.EventSessionResumed:
+		l.suspended.Store(false)
+	default:
 	}
-	return l.openRelay(ctx)
+}
+
+// startRejoin runs rejoin unless one runs.
+func (l *visitorLink) startRejoin() {
+	if l.ctx.Err() == nil && l.rejoining.CompareAndSwap(false, true) {
+		l.wg.Go(l.rejoin)
+	}
+}
+
+// rejoin gives the suspended session a pipe: a relay, or in direct mode a new
+// punch (§9.4a), each try after a longer wait.
+func (l *visitorLink) rejoin() {
+	wait := rejoinFirst
+	for l.suspended.Load() {
+		if err := l.rejoinOnce(); err == nil {
+			break
+		} else if l.ctx.Err() == nil {
+			log.Debug("nested pipe not rejoined", "link", l.id, "err", err)
+		}
+		select {
+		case <-l.ctx.Done():
+			return
+		case <-l.zc.Context().Done():
+			return
+		case <-time.After(wait):
+		}
+		wait = min(2*wait, rejoinMax)
+	}
+	l.rejoining.Store(false)
+	// a suspension that came while this ran
+	if l.suspended.Load() {
+		l.startRejoin()
+	}
+}
+
+func (l *visitorLink) rejoinOnce() error {
+	ctx, cancel := context.WithTimeout(l.ctx, 2*time.Minute)
+	defer cancel()
+	if l.mode == wire.ConnDirect || l.relayOff.Load() {
+		pipe, err := l.punch(ctx, false)
+		if err != nil {
+			return err
+		}
+		_, err = l.zc.AddPipe(ctx, pipe, zmux.PipeOptions{})
+		return err
+	}
+	pipe, err := l.openRelay(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = l.zc.AddPipe(ctx, pipe, zmux.PipeOptions{})
+	return err
 }
 
 // usable reports whether a pipe's outbound direction carries data.
@@ -732,7 +802,8 @@ func (l *visitorLink) step() {
 	wasUp := !l.upSince.IsZero()
 	if directUp && !wasUp {
 		l.upSince, l.upPath = now, l.direct
-		l.backoff, l.nextTry = 0, time.Time{}
+		l.backoff.Reset()
+		l.nextTry = time.Time{}
 	}
 	if !directUp {
 		l.upSince = time.Time{}
@@ -763,6 +834,24 @@ func (l *visitorLink) step() {
 	l.v.cfg.Outer.setNeed(l.v, relay != nil || punching || !directUp)
 }
 
+// relayOnlyWait is how long a link stays on its relay after the server
+// advised that no attempt is expected to connect the pair: the advice holds
+// for the networks of the moment, which change, so the link asks again later.
+const relayOnlyWait = 10 * time.Minute
+
+// punchWait is the wait after a failed punch: the backoff, lengthened to the
+// server's advice.
+func punchWait(err error, backoff time.Duration) time.Duration {
+	var pf *coreapi.PunchFailure
+	if !errors.As(err, &pf) {
+		return backoff
+	}
+	if pf.RelayOnly {
+		backoff = max(backoff, relayOnlyWait)
+	}
+	return max(backoff, pf.RetryAfter)
+}
+
 // startPunch tries a direct path in the background, backing off.
 func (l *visitorLink) startPunch(now time.Time, background bool) {
 	l.mu.Lock()
@@ -777,8 +866,7 @@ func (l *visitorLink) startPunch(now time.Time, background bool) {
 		l.mu.Lock()
 		l.punching = false
 		if err != nil {
-			l.backoff = min(max(2*l.backoff, 2*time.Second), punchMaxBackoff)
-			l.nextTry = time.Now().Add(l.backoff)
+			l.nextTry = time.Now().Add(punchWait(err, l.backoff.Next()))
 		}
 		l.mu.Unlock()
 		if err != nil && l.ctx.Err() == nil {
@@ -815,3 +903,8 @@ func ConnModeOf(mode string) uint64 {
 
 // QUICConfig completes the QUIC configuration of a direct path.
 func QUICConfig(base *quic.Config) *quic.Config { return zmuxquic.QUICConfig(base) }
+
+// DirectALPN is the ALPN of a direct path. The path joins two npc of one
+// nps, so the value is theirs to agree on; "h3" is what every released npc
+// offers there.
+const DirectALPN = "h3"

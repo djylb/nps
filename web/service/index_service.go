@@ -65,6 +65,9 @@ type TunnelMutation struct {
 	ID       int
 	ClientID int
 	Mode     string
+	// OpenProxy is set when the saved tunnel is a proxy that anyone who
+	// reaches its port can use. It is a warning; the tunnel is saved.
+	OpenProxy bool
 }
 
 type HostMutation struct {
@@ -150,7 +153,7 @@ func (s DefaultIndexService) AddTunnel(input TunnelInput) (TunnelMutation, error
 	if err := s.createTunnel(tunnel); err != nil {
 		return TunnelMutation{}, err
 	}
-	return TunnelMutation{ID: tunnel.Id, ClientID: input.ClientID, Mode: tunnel.Mode}, nil
+	return TunnelMutation{ID: tunnel.Id, ClientID: input.ClientID, Mode: tunnel.Mode, OpenProxy: s.openProxy(tunnel)}, nil
 }
 
 // prepareTunnel builds the tunnel of a submitted form and runs every check
@@ -290,7 +293,13 @@ func (s DefaultIndexService) EditTunnel(input TunnelInput) (TunnelMutation, erro
 		return TunnelMutation{}, normalizeRuntimeError(err)
 	}
 
-	return TunnelMutation{ID: tunnel.Id, ClientID: client.Id, Mode: tunnel.Mode}, nil
+	return TunnelMutation{ID: tunnel.Id, ClientID: client.Id, Mode: tunnel.Mode, OpenProxy: s.openProxy(tunnel)}, nil
+}
+
+// openProxy reports whether the saved tunnel is an open proxy (D171: the
+// check of the new design; here it warns and never refuses).
+func (s DefaultIndexService) openProxy(t *model.Tunnel) bool {
+	return t.OpenProxy(t.Client, s.Backend.Repository.GetGlobal())
 }
 
 // applyTunnelForm sets on tunnel the settings of the submitted form other
@@ -535,6 +544,9 @@ func (s DefaultIndexService) AddHost(input HostInput) (HostMutation, error) {
 		return HostMutation{}, err
 	}
 	form := input.form()
+	if err := model.NormalizeHostRoute(form); err != nil {
+		return HostMutation{}, err
+	}
 	id := s.Backend.Repository.NextHostID()
 	flowLimit, timeLimit := formFlowLimits(form.Flow)
 	host := &model.Host{
@@ -570,6 +582,9 @@ func (s DefaultIndexService) EditHost(input HostInput) (HostMutation, error) {
 		return HostMutation{}, err
 	}
 	form := input.form()
+	if err := model.NormalizeHostRoute(form); err != nil {
+		return HostMutation{}, err
+	}
 	// After the edit: a request in between would cache a transport of the old settings.
 	defer s.Backend.Runtime.RemoveHostCache(input.ID)
 

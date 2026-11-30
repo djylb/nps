@@ -37,6 +37,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/kardianos/service"
 	flag "github.com/spf13/pflag"
+	_ "golang.org/x/crypto/x509roots/fallback"
 )
 
 var (
@@ -117,6 +118,12 @@ func main() {
 		} else {
 			log.Warn("service manager unavailable", "err", err)
 		}
+		// a config that cannot be read still leaves the default sources
+		if err := servercfg.LoadDefault(); err == nil {
+			if err := server.ApplyUpdateMirrors(servercfg.Current()); err != nil {
+				log.Warn("update mirrors ignored", "err", err)
+			}
+		}
 		res, err := install.Update(context.Background(), "nps", svcConfig.Name, install.UpdateOptions{Force: cmd == "update-force"})
 		// Update reports its own failure as update_failed.
 		if err == nil && res != nil {
@@ -143,6 +150,9 @@ func main() {
 	acl.SetGeoData(geoIPPath, geoSitePath)
 	acl.SetMaxRules(cfg.App.AclMaxRules)
 	server.ApplyLimits(cfg)
+	if err := server.ApplyUpdateMirrors(cfg); err != nil {
+		log.Warn("update mirrors ignored", "err", err)
+	}
 	if cmd == "update-geo" {
 		_ = logsetup.Apply(logsetup.Options{})
 		var name string
@@ -210,7 +220,7 @@ func main() {
 		if err := closeServer(srv); err != nil {
 			log.Error("nps stopped", "err", err)
 		}
-		slogx.Default.Close()
+		_ = slogx.Default.Close()
 		os.Exit(1)
 	}
 
@@ -377,12 +387,12 @@ func (p *nps) run() error {
 		if err := closeServer(srv); err != nil {
 			log.Error("nps stopped", "err", err)
 		}
-		slogx.Default.Flush()
+		_ = slogx.Default.Flush()
 		os.Exit(1)
 	}
 	slogx.Emit(context.Background(), log, &logevent.Stopping, "version", version.VERSION, "role", "nps")
 	_ = closeServer(srv)
-	slogx.Default.Flush()
+	_ = slogx.Default.Flush()
 	close(p.stopped)
 	return nil
 }

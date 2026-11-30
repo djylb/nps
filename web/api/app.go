@@ -21,11 +21,11 @@ type RequestMetadata struct {
 }
 
 type App struct {
-	NodeID         string
+	// Identity holds the key the login pages encrypt credentials to.
+	Identity       *crypt.Identity
 	Services       webservice.Services
 	ConfigProvider func() *servercfg.Snapshot
-	// Identity holds the key the login pages encrypt credentials to.
-	Identity *crypt.Identity
+	NodeID         string
 }
 
 type Options struct {

@@ -105,6 +105,6 @@ func Apply(o Options) error {
 	if err := slogx.Default.Configure(c); err != nil {
 		return err
 	}
-	slogx.CaptureStdLog(slogx.Module("lib"), slog.LevelWarn)
+	_ = slogx.CaptureStdLog(slogx.Module("lib"), slog.LevelWarn) // the error names a refused recursive target, the settings stay
 	return nil
 }

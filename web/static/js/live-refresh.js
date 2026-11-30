@@ -93,21 +93,45 @@
         var d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
         return d ? d + 'd' + h + 'h' : h ? h + 'h' + m + 'm' : m ? m + 'm' + (sec % 60) + 's' : sec + 's';
     }
+    // the pipe values that are also client list columns
+    window.npsPipeColumns = ['Health', 'Loss', 'QDelay', 'PeerRx', 'Held', 'Idle'];
+    window.npsPipeValue = function (p, key) {
+        switch (key) {
+            case 'Health': return p.Health ? '<span langtag="word-' + 'health-' + escapeHtml(p.Health) + '"></span>' + (p.HealthReason ? ' (' + escapeHtml(p.HealthReason) + ')' : '') : '—';
+            case 'Loss': return p.LossPct == null || p.LossPct < 0 ? '—' : p.LossPct + ' %';
+            case 'QDelay': return p.QDelayMs ? p.QDelayMs + ' ms' : '—';
+            case 'PeerRx': return p.PeerRx == null || p.PeerRx < 0 ? '—' : changeunit(p.PeerRx) + '/s';
+            case 'Held': return p.Held ? '<span langtag="word-' + 'held-' + escapeHtml(p.Held) + '"></span>' : '—';
+        }
+        return npsDuration(p.IdleSec);
+    };
+    // npsPipeCell is a client list column: the value of each pipe, one a line
+    window.npsPipeCell = function (row, key) {
+        var pipes = row && row.Link && row.Link.PipeList;
+        if (!pipes || !pipes.length) return '—';
+        return pipes.map(function (p) { return npsPipeValue(p, key); }).join('<br/>');
+    };
     window.npsPipesHTML = function (pipes) {
         if (!pipes || !pipes.length) return '';
-        var cells = ['word-carrier', 'word-rtt', 'word-pipeuptime', 'word-pipesent', 'word-pipereceived', 'word-piperate'].map(function (k) {
+        var cells = ['word-carrier', 'word-rtt', 'word-pipeuptime', 'word-pipesent', 'word-pipereceived', 'word-piperate',
+            'word-pipehealth', 'word-pipeloss', 'word-pipeqdelay', 'word-pipepeerrx', 'word-pipeheld', 'word-pipeidle'].map(function (k) {
             return '<b langtag="' + k + '"></b>';
         });
         pipes.forEach(function (p) {
             cells.push(escapeHtml(p.Carrier) + (p.Standby ? ' <span class="label label-default" langtag="word-standby"></span>' : ''),
                 p.RTTMs ? p.RTTMs + ' ms' : '—', npsDuration(p.UpSec), changeunit(p.Sent || 0), changeunit(p.Received || 0),
                 p.Rate ? changeunit(p.Rate) + '/s' : '—');
+            npsPipeColumns.forEach(function (key) { cells.push(npsPipeValue(p, key)); });
         });
-        return '<div style="overflow-x:auto;margin-top:4px"><div style="display:grid;grid-template-columns:repeat(6,max-content);column-gap:14px;row-gap:2px;white-space:nowrap;line-height:1.4">'
+        return '<div style="overflow-x:auto;margin-top:4px"><div style="display:grid;grid-template-columns:repeat(12,max-content);column-gap:14px;row-gap:2px;white-space:nowrap;line-height:1.4">'
             + cells.map(function (c) { return '<span>' + c + '</span>'; }).join('') + '</div></div><br/>';
     };
     window.initListLive = function (resource, baseURL) {
         var table = $('#table'), serial = 0, cursor = 0;
+        // a client's connection details change when it reconnects
+        var deps = $.extend({}, dependencies, resource === 'client' ? {
+            Version: ['Version', 'CanUpdate'], Mode: ['Mode'], Addr: ['Addr'], LocalAddr: ['LocalAddr']
+        } : {});
         table.on('load-success.bs.table page-change.bs.table search.bs.table sort.bs.table column-switch.bs.table expand-row.bs.table collapse-row.bs.table refresh.bs.table', function () { serial++; });
         function rowsOnScreen() {
             var data = table.bootstrapTable('getData'), rows = [];
@@ -130,9 +154,9 @@
             });
             rows.forEach(function (entry) {
                 var fields = {};
-                columns.forEach(function (column) { (dependencies[column.field] || []).forEach(function (f) { fields[f] = true; }); });
+                columns.forEach(function (column) { (deps[column.field] || []).forEach(function (f) { fields[f] = true; }); });
                 entry.tr.next('.detail-view').find('[data-live-field]').each(function () { if ($(this).closest('.detail-view').is(':visible')) fields[$(this).attr('data-live-field')] = true; });
-                entry.tr.next('.detail-view').find('[data-detail-column]').each(function () { (dependencies[$(this).attr('data-detail-column')] || []).forEach(function (f) { fields[f] = true; }); });
+                entry.tr.next('.detail-view').find('[data-detail-column]').each(function () { (deps[$(this).attr('data-detail-column')] || []).forEach(function (f) { fields[f] = true; }); });
                 if (Object.keys(fields).length) items.push({id: entry.row.Id, fields: Object.keys(fields)});
             });
             if (items.length > 200) { var all = items; items = all.slice(cursor, cursor + 200); cursor = (cursor + 200 >= all.length) ? 0 : cursor + 200; }
@@ -150,15 +174,15 @@
                     Object.keys(patch).forEach(function (field) { if (field !== 'Id') { changed[field] = JSON.stringify(path(entry.row, field)) !== JSON.stringify(patch[field]); assign(entry.row, field, patch[field]); } });
                     var headers = table.find('> thead > tr').last().children('th');
                     columns.forEach(function (column, index) {
-                        if (!Object.prototype.hasOwnProperty.call(dependencies, column.field)) return;
-                        if (column.field !== 'TimeRemain' && !(dependencies[column.field] || []).some(function (f) { return changed[f]; })) return;
+                        if (!Object.prototype.hasOwnProperty.call(deps, column.field)) return;
+                        if (column.field !== 'TimeRemain' && !(deps[column.field] || []).some(function (f) { return changed[f]; })) return;
                         var value = path(entry.row, column.field), html = typeof column.formatter === 'function' ? column.formatter.call(column, value, entry.row, entry.index, column.field) : value;
                         var header = headers.filter(function () { return $(this).attr('data-field') === column.field; });
                         var cell = table.bootstrapTable('getOptions').cardView ? entry.tr.find('.card-view').filter(function () { return $(this).hasClass('card-view-field-' + column.field); }).find('.card-view-value') : (header.length ? entry.tr.children('td').eq(header.index()) : $());
                         if (cell.html() !== String(html)) cell.html(html).addClass('nps-live-changed');
                     });
                     entry.tr.next('.detail-view').find('[data-detail-column]').each(function () {
-                        var field = $(this).attr('data-detail-column'), deps = dependencies[field] || [];
+                        var field = $(this).attr('data-detail-column'), deps = deps[field] || [];
                         var column = (table.bootstrapTable('getOptions').columns[0] || []).filter(function (c) { return c.field === field; })[0];
                         if (!column || typeof column.formatter !== 'function' || !(field === 'TimeRemain' || deps.some(function (f) { return changed[f]; }))) return;
                         var html = column.formatter.call(column, path(entry.row, field), entry.row, entry.index, field), cell = $(this).children('.detail-column-value');

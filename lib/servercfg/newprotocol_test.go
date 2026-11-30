@@ -104,3 +104,13 @@ func TestCheckQUICALPN(t *testing.T) {
 		t.Error("overlap")
 	}
 }
+
+func TestUpdateMirrorsKey(t *testing.T) {
+	s := buildSnapshot(map[string]any{"update_mirrors": " https://a.example/x , https://b.example "})
+	if got := s.App.UpdateMirrors; len(got) != 2 || got[0] != "https://a.example/x" || got[1] != "https://b.example" {
+		t.Fatalf("update_mirrors read as %q", got)
+	}
+	if got := buildSnapshot(map[string]any{}).App.UpdateMirrors; len(got) != 0 {
+		t.Fatalf("default %q", got)
+	}
+}

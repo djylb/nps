@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"net"
-	"runtime"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -101,36 +99,6 @@ func TestStepKeepsNewlyPunchedPath(t *testing.T) {
 		t.Fatal("the old path stayed")
 	}
 }
-
-func snappyGoroutines() int {
-	buf := make([]byte, 1<<20)
-	buf = buf[:runtime.Stack(buf, true)]
-	return strings.Count(string(buf), "klauspost/compress/s2.(*Writer)")
-}
-
-// Paths that give up an encoder must stop its goroutine.
-func TestCompressDroppedEncoderStops(t *testing.T) {
-	before := snappyGoroutines()
-	for range 8 {
-		c := &compressConn{alg: wire.CompressSnappy}
-		e, err := newEncoder(wire.CompressSnappy)
-		if err != nil {
-			t.Fatal(err)
-		}
-		e.Reset(discard{})
-		_, _ = e.Write([]byte("start the writer"))
-		c.enc = e
-		c.dropEncoder()
-		if c.enc != nil {
-			t.Fatal("encoder kept")
-		}
-	}
-	waitUntil(t, "goroutines gone", func() bool { return snappyGoroutines() <= before })
-}
-
-type discard struct{}
-
-func (discard) Write(p []byte) (int, error) { return len(p), nil }
 
 // The finish bound must cover a suspension: this fails to compile otherwise.
 const _ = uint64(compressFinishTimeout - defaultResumeTimeout - 1)

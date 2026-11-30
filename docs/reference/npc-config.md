@@ -38,6 +38,7 @@ auto_reconnection=true
 | `dns_server` | 无 | 解析域名用的 DNS 服务器，覆盖 `-dns_server` |
 | `ntp_server` | 无 | NTP 服务器，覆盖 `-ntp_server` |
 | `ntp_interval` | 无 | 分钟，覆盖 `-ntp_interval` |
+| `update_mirrors` | 无 | 更新的后备下载源，写法和作用见[更新下载源](/reference/nps-cli.md?id=更新下载源)，覆盖 `-update_mirrors` |
 | `disconnect_timeout` | 无 | 已不起作用。写了不报错，npc 报一条警告后忽略；何时判定连接失效由服务端的 `disconnect_timeout` 决定 |
 | `pprof_addr` | 无 | PProf 调试地址 `ip:port` |
 | `role` | 无 | 连接的角色，`client`、`visitor` 或 `client,visitor`，见[连接的角色](/reference/npc-launch.md?id=连接的角色) |
@@ -151,8 +152,9 @@ target_addr=192.168.1.10:22
 | `target_is_https` | 用 HTTPS 连接目标 |
 | `host_change` | 修改发给目标的 Host |
 | `scheme` | 接受的协议，默认 `all` |
-| `location` | URL 路径 |
-| `path_rewrite` | 路径重写 |
+| `location` | URL 路由，写法同网页，如 `location = ~ ^/api/(.*)$` |
+| `path_rewrite` | 发往后端的路径模板，如 `/v2${suffix}`、`/internal/$1`，变量见[站点与 HTTP](features-http.md#url-路由与-url-重写) |
+| `priority` | 正则次序，大的先试 |
 | `redirect_url` | 重定向地址 |
 | `cert_file`、`key_file` | 证书和私钥，值是文件路径或 PEM 内容 |
 | `https_just_proxy` | HTTPS 不解密，直接转发 |

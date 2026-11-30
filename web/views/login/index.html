@@ -6,17 +6,17 @@
     <title langtag="title-login"></title>
     <!-- Mainly scripts -->
     <!-- Latest compiled and minified CSS -->
-    <link href="{{.web_base_url}}/static/css/fontawesome.min.css" rel="stylesheet">
-    <link href="{{.web_base_url}}/static/css/solid.min.css" rel="stylesheet">
-    <link href="{{.web_base_url}}/static/css/bootstrap.min.css" rel="stylesheet">
-    <link href="{{.web_base_url}}/static/css/style.css?v={{.version}}" rel="stylesheet">
+    <link href="{{.web_base_url}}/static/css/fontawesome.min.css?v={{asset "css/fontawesome.min.css"}}" rel="stylesheet">
+    <link href="{{.web_base_url}}/static/css/solid.min.css?v={{asset "css/solid.min.css"}}" rel="stylesheet">
+    <link href="{{.web_base_url}}/static/css/bootstrap.min.css?v={{asset "css/bootstrap.min.css"}}" rel="stylesheet">
+    <link href="{{.web_base_url}}/static/css/style.css?v={{asset "css/style.css"}}" rel="stylesheet">
     <!-- Latest compiled and minified JavaScript -->
-    <script src="{{.web_base_url}}/static/js/jquery-3.7.1.min.js"></script>
-    <script src="{{.web_base_url}}/static/js/bootstrap.min.js"></script>
-    <script src="{{.web_base_url}}/static/js/jsencrypt.min.js"></script>
-    <script src="{{.web_base_url}}/static/js/crypto-js.min.js"></script>
+    <script src="{{.web_base_url}}/static/js/jquery-3.7.1.min.js?v={{asset "js/jquery-3.7.1.min.js"}}"></script>
+    <script src="{{.web_base_url}}/static/js/bootstrap.min.js?v={{asset "js/bootstrap.min.js"}}"></script>
+    <script src="{{.web_base_url}}/static/js/jsencrypt.min.js?v={{asset "js/jsencrypt.min.js"}}"></script>
+    <script src="{{.web_base_url}}/static/js/crypto-js.min.js?v={{asset "js/crypto-js.min.js"}}"></script>
     <!-- Latest compiled and minified Locales -->
-    <script src="{{.web_base_url}}/static/js/language.js?v={{.version}}" type="text/javascript"></script>
+    <script src="{{.web_base_url}}/static/js/language.js?v={{asset "js/language.js"}}" type="text/javascript"></script>
     {{.head_custom_code}}
 </head>
 
@@ -41,24 +41,24 @@
 
     <div class="login-card">
         <div class="login-header">
-            <img src="{{.web_base_url}}/static/img/nps.svg?v={{.version}}" alt="Logo" style="width: 32px; height: 32px; margin-right: 20px !important;">
+            <img src="{{.web_base_url}}/static/img/nps.svg?v={{asset "img/nps.svg"}}" alt="Logo" style="width: 32px; height: 32px; margin-right: 20px !important;">
             <div class="navbar-brand" style="font-weight: lighter; font-size: 2.0rem !important"><h1 langtag="title-login"></h1></div>
         </div>
         <div class="login-body">
             <form class="m-t" onsubmit="return false;">
                 <div class="form-group position-relative">
                     <i class="fas fa-user-circle input-icon"></i>
-                    <input class="form-control" langtag="word-username" name="username" placeholder="username" required="" type="text">
+                    <input class="form-control" langtag="word-username" name="username" placeholder="username" required="" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" autofocus>
                 </div>
                 <div class="form-group position-relative">
                     <i class="fas fa-key input-icon"></i>
-                    <input class="form-control" langtag="word-password" name="password" placeholder="password" required="" type="password">
+                    <input class="form-control" langtag="word-password" name="password" placeholder="password" required="" type="password" autocomplete="current-password">
                 </div>
                 {{if eq true .captcha_open}}
                 <div class="form-group captcha-group position-relative">
                     <div class="flex-fill">
                     <i class="fas fa-shield-alt input-icon"></i>
-                    <input class="form-control" langtag="word-captcha" name="captcha" placeholder="captcha" required="">
+                    <input class="form-control" langtag="word-captcha" name="captcha" placeholder="captcha" required="" autocomplete="off" autocapitalize="none" spellcheck="false">
                     </div>
                     <div class="captcha-container">
                     {{.captcha_html}}
@@ -89,6 +89,8 @@
         window.nps = {
             web_base_url : "{{.web_base_url}}",
             version      : "{{.version}}",
+            lang_v       : "{{asset "page/languages.xml"}}",
+            pow_v        : "{{asset "js/pow-worker.js"}}",
             publicKey    : `{{.public_key}}`,
             loginNonce   : "{{.login_nonce}}",
             loginDelay   : {{.login_delay}},
@@ -138,7 +140,7 @@
         async function calcPowX(encPwd, bits, timeoutMs = 60000) {
             if (window.Worker) {
                 return new Promise((resolve, reject) => {
-                    const w = new Worker(window.nps.web_base_url + '/static/js/pow-worker.js');
+                    const w = new Worker(window.nps.web_base_url + '/static/js/pow-worker.js?v=' + window.nps.pow_v);
                     const timer = setTimeout(() => {
                         w.terminate();
                         reject('PoW timeout');

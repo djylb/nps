@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/netip"
@@ -100,21 +99,21 @@ type Dialer struct {
 	// further pipe skips the full handshake; seal authenticates inside it
 	// all the same.
 	tlsCache    tls.ClientSessionCache
-	clock       timeshim.Clock          // of the redial waits; tests replace it
-	scores      map[string]*carrierStat // how each candidate fared, per network (autoKey)
-	network     func() string           // currentNetwork; tests replace it
-	jitter      func() float64          // in [0, 1); tests replace it
-	boundFailed map[string]time.Time    // (candidate, network) where Bound failed and Sealed worked, when
-	plans       *planSlot               // of this server and key
-	now         func() time.Time        // tests
-	recovery    *recoveryGate           // processRecovery; tests replace it
+	clock       timeshim.Clock     // of the cache, the controllers and the sessions; setClock replaces it
+	domain      *zmux.ClockDomain  // of clock
+	cache       *zmux.CarrierCache // how each attempt fared, per network (cacheKey): ranks, cools
+	reports     map[zmux.CarrierCacheKey]*reportSource
+	network     func() string        // currentNetwork; tests replace it
+	boundFailed map[string]time.Time // (candidate, network) where Bound failed and Sealed worked, when
+	now         func() time.Time     // of boundFailed; tests replace it
+	plans       *planSlot            // of this server and key
+	recovery    *recoveryGate        // processRecovery; tests replace it
 	h3Clients   map[string]*http.Client
 	h3Known     map[string]bool                                                      // candidates on which h3 has worked (§2.4b)
 	attempt     func(context.Context, connprofile.Candidate) (*clientSession, error) // tests replace it
 	last        string                                                               // candidate that connected last
 	closers     []func()                                                             // of the HTTP clients the last session kept
 	cfg         DialConfig
-	kinds       zmux.CarrierCache // HTTP carrier kinds per candidate (§14)
 	limits      CompressLimits
 	record      uint64 // last CONFIG record
 	resumeMs    uint64 // last CONFIG resume_timeout_ms, 0 for none
@@ -135,14 +134,56 @@ func NewDialer(cfg DialConfig) *Dialer {
 	if cfg.MaxConfig <= 0 {
 		cfg.MaxConfig = maxConfigBody
 	}
-	d := &Dialer{cfg: cfg, scores: map[string]*carrierStat{}, network: currentNetwork, boundFailed: map[string]time.Time{}, h3Known: map[string]bool{}, h3Clients: map[string]*http.Client{}, now: time.Now, limits: cfg.CompressLimits.normalized(),
-		tlsCache: tls.NewLRUClientSessionCache(0), recovery: processRecovery, clock: timeshim.Real, jitter: rand.Float64}
+	d := &Dialer{cfg: cfg, network: currentNetwork, boundFailed: map[string]time.Time{}, h3Known: map[string]bool{}, h3Clients: map[string]*http.Client{}, now: time.Now, limits: cfg.CompressLimits.normalized(),
+		tlsCache: tls.NewLRUClientSessionCache(0), recovery: processRecovery}
+	d.setClock(timeshim.Real)
 	d.attempt = d.dialCandidate
 	if n := connprofile.PipeCount(connprofile.MultiGroups(cfg.Candidates)); d.multi() && n > sessionMaxPipes {
 		log.Warn("more pipes asked for than a session keeps; the pipes past it are refused", "server", d.Server(), "pipes", n, "max", sessionMaxPipes)
 	}
 	d.plans = planSlotOf(d.Server() + "\x00" + cfg.VKey)
 	return d
+}
+
+// setClock makes clock the time of the Dialer's cache, controllers and
+// sessions, with a new cache.
+func (d *Dialer) setClock(clock timeshim.Clock) {
+	d.clock = clock
+	d.domain = zmux.NewClockDomain(clock)
+	// CooldownShortDropResilient: a carrier that drops three times within
+	// ten minutes cools ten minutes at least.
+	cache, err := zmux.NewCarrierCache(zmux.CarrierCacheOptions{ClockDomain: d.domain, CooldownProfile: zmux.CooldownShortDropResilient})
+	if err != nil {
+		panic(err) // fixed options
+	}
+	d.cache, d.reports = cache, map[zmux.CarrierCacheKey]*reportSource{}
+}
+
+// reportSource is a CarrierCache report source and its last sequence.
+type reportSource struct {
+	src zmux.CarrierReportSource
+	seq uint64
+}
+
+// report records in the cache how a session start over attempt c on
+// network went, which zmux does not see itself.
+func (d *Dialer) report(c connprofile.Candidate, network string, o zmux.CacheOutcome) {
+	key := zmux.CarrierCacheKey{Key: cacheKey(c, network), Kind: carrierKind(c)}
+	d.mu.Lock()
+	r := d.reports[key]
+	if r == nil {
+		src, err := d.cache.RegisterReportSource(key.Key, key.Kind, key.Variant)
+		if err != nil {
+			d.mu.Unlock()
+			return
+		}
+		r = &reportSource{src: src}
+		d.reports[key] = r
+	}
+	r.seq++
+	seq := r.seq
+	d.mu.Unlock()
+	_, _ = r.src.Report(seq, o, zmux.CarrierObservation{})
 }
 
 // Server implements coreapi.Dialer.
@@ -172,7 +213,9 @@ func (d *Dialer) Dial(ctx context.Context) (coreapi.ClientSession, error) {
 		}
 		return s, nil
 	}
+	network := d.network()
 	var errs []error
+	var failed []connprofile.Candidate
 	for _, c := range cands {
 		dctx, cancel := context.WithTimeout(ctx, d.attemptTimeout(c))
 		s, err := d.dialCandidate(dctx, c)
@@ -182,12 +225,14 @@ func (d *Dialer) Dial(ctx context.Context) (coreapi.ClientSession, error) {
 			d.mu.Lock()
 			d.last = c.Key()
 			d.mu.Unlock()
+			d.reportStart(c, failed, network)
 			return s, nil
 		}
 		errs = append(errs, fmt.Errorf("%s: %w", c.Raw, err))
 		if ctx.Err() != nil {
 			break
 		}
+		failed = append(failed, c)
 	}
 	d.closeHTTP()
 	if len(errs) == 0 {
@@ -198,9 +243,9 @@ func (d *Dialer) Dial(ctx context.Context) (coreapi.ClientSession, error) {
 
 // carrier is a dialed carrier and what the mode choice needs of it.
 type carrier struct {
-	pipe    zmux.PipeIO
-	secure  bool   // end-to-end TLS of ours: Bound is possible
 	network string // the local network the carrier left by (localNetwork)
+	pipe    zmux.PipeIO
+	secure  bool // end-to-end TLS of ours: Bound is possible
 }
 
 // plan is the record mode of an attempt.
@@ -492,9 +537,18 @@ func (d *Dialer) establish(ctx context.Context, ca carrier, mode zmux.RecordMode
 		_ = zmux.PipeConn(ca.pipe).Close()
 		return nil, err
 	}
+	// the first pipe is a member of the controller candidate of c
+	q.Carrier, q.Variant = ca.pipe.Carrier, ca.pipe.Variant
 	s := &clientSession{d: d, mode: mode, visitorOnly: visitorOnly, carrier: c.Carrier, plan: shape, boot: ca.pipe.Carrier, done: make(chan struct{}), configured: make(chan struct{}), wg: &sync.WaitGroup{}}
+	// before Start: its hooks (recordMode, joinReport) read it
+	if s.keep, err = newKeeper(s, c); err != nil {
+		log.Warn("session pipes not kept up", "carrier", c.Carrier, "err", err)
+	}
 	if s.zc, err = zmux.Start(ctx, q, zmux.RoleClient, d.sessionConfig(s)); err != nil {
 		release()
+		if s.keep != nil {
+			s.keep.close()
+		}
 		return nil, closeCause(err)
 	}
 	s.start(c)
@@ -515,7 +569,6 @@ func (a *anchor) Verify(_ context.Context, in seal.VerifyInput) (seal.VerifyVerd
 
 // clientSession implements coreapi.ClientSession.
 type clientSession struct {
-	autoStart    time.Time // when it connected
 	suspendSince time.Time // of the last EventSessionSuspended; only event uses it
 	err          error
 	ctx          context.Context             // of the callbacks, ended with the session
@@ -527,24 +580,17 @@ type clientSession struct {
 	zc           *zmux.Conn
 	plan         *shapingPlan // the bundle in use; under mu
 	done         chan struct{}
-	wg           *sync.WaitGroup                 // the pipe pools of a multi-pipe session
+	wg           *sync.WaitGroup                 // pipeKeeper.manage
+	keep         *pipeKeeper                     // keeps the pipes up; nil for none
 	scope        *lifecycle.Scope                // the zmux callbacks (start)
 	services     map[string]coreapi.LocalService // what this session offers, by id; under mu
-	redialBound  map[string]bool                 // candidate|network of Bound tries of unknown result; under redialMu
 	carrier      string
-	redialKey    string // candidate of the carrier given to zmux last; under redialMu
-	autoEntry    string // the race entry of the session, "" for none
 	serviceSeq   uint64 // seq of the last SERVICE snapshot; under mu
-	redialTries  int    // redials of this suspension (redialWait); under redialMu
 	applied      uint64 // seq of the applied snapshot; under mu
 
 	configuredOnce sync.Once
 
-	// The redial of the session's only pipe. redialMu is held alone, and
-	// guards redialKey, redialMode, redialBound and redialTries.
-	redialMu   sync.Mutex
-	mu         sync.Mutex      // guards provided, applied, services, serviceSeq and onApply
-	redialMode zmux.RecordMode // its mode (Config.RecordPolicy); under redialMu
+	mu sync.Mutex // guards provided, applied, services, serviceSeq and onApply
 
 	visitorOnly bool // dialed as a pure visitor
 	mode        zmux.RecordMode
@@ -555,7 +601,7 @@ func (s *clientSession) start(boot connprofile.Candidate) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.ctx = ctx
 	// The session runs on zmux callbacks, each a task of s.scope; only the
-	// pipe pools of a multi-pipe session keep goroutines (s.wg).
+	// binding of its controller keeps a goroutine (s.wg).
 	s.scope = newSessionScope()
 	if err := handleStreams(s.zc, s.scope, func(st *zmux.Stream) { s.serveStream(ctx, st) }); err != nil {
 		log.Debug("session streams not served", "err", err)
@@ -566,8 +612,8 @@ func (s *clientSession) start(boot connprofile.Candidate) {
 	if err := s.zc.HandleEvents(s.event); err != nil {
 		log.Debug("session events not watched", "err", err)
 	}
-	if s.d.multi() {
-		s.wg.Go(func() { s.maintain(ctx, boot) })
+	if k := s.keep; k != nil {
+		s.wg.Go(func() { k.manage(ctx, boot) })
 	}
 	go func() {
 		s.err = closeCause(s.zc.Wait())
@@ -578,12 +624,14 @@ func (s *clientSession) start(boot connprofile.Candidate) {
 		s.scope.Drain()
 		_ = s.scope.Wait(context.Background())
 		s.wg.Wait()
+		if s.keep != nil {
+			s.keep.close()
+		}
 		// nothing applies snapshots any more
 		if s.healthRunner != nil {
 			s.healthRunner.Stop()
 		}
 		s.ended()
-		s.d.autoEnded(s)
 		s.d.closeHTTP()
 		close(s.done)
 	}()
@@ -717,6 +765,9 @@ func (s *clientSession) Close() error          { return s.zc.Close() }
 // closeCause marks the server's close codes that the client acts on with the
 // coreapi sentinels, so that the client needs no zmux or wire type.
 func closeCause(err error) error {
+	if errors.Is(err, zmux.ErrConnectionRefused) {
+		return fmt.Errorf("%w: %w", coreapi.ErrRefused, err)
+	}
 	ae, ok := errors.AsType[*zmux.ApplicationError](err)
 	if !ok || !ae.Remote {
 		return err
@@ -726,6 +777,8 @@ func closeCause(err error) error {
 		return fmt.Errorf("%w: %w", coreapi.ErrDrained, err)
 	case wire.CodeAuth, wire.CodeDisabled:
 		return fmt.Errorf("%w: %w", coreapi.ErrAuthClosed, err)
+	case wire.CodeQuotaExhausted, wire.CodeUnsupported, wire.CodeMalformed:
+		return fmt.Errorf("%w: %w", coreapi.ErrRefused, err)
 	}
 	return err
 }

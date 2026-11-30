@@ -99,6 +99,7 @@ nps 的日志相关配置都在 `nps.conf`，全部键见[服务端配置](/refe
 | `client_online` / `client_offline` | info | `client`、`src_ip`、`carrier`、`version`；下线另有 `dur_ms`、`reason`（`replaced`：同一客户端重新连上，旧会话被取代；`closed`：连接断开且没有及时重连；`deleted`：被管理员踢下线、停用或删除） | | 是 |
 | `session_takeover` | warn | `client`、`src_ip`、`addr` | | |
 | `session_suspended` / `session_resumed` | debug | 会话的连接全部断开、等待恢复 / 恢复；`client`、`src_ip`、`carrier`，恢复另有 `dur_ms` | | |
+| `pipe_replaced` | info | npc 多路径会话把明显变差的管道换成新管道（见[按质量替换管道](/reference/npc-launch.md#按质量替换管道)）；`server`、`carrier`、`name`（路径）、`role`（`up`/`down`，判断的方向）、`reason`（`loss`、`queue_delay`、`delivery`、`unavailable`）、`source`（`local`/`peer`）、`dur_ms`，以及 `loss_pct`/`best_loss_pct`、`qdelay_ms`/`best_qdelay_ms` 或 `rate`/`best_rate` | | |
 | `limit_exceeded` | warn | `client`、`route`、`kind`（`flow`、`conn`、`rate`、`expire`、`pipes`） | | 是 |
 | `quota_reached` | warn | `client`、`tunnel`、`host`、`kind`（`flow`、`expire`）；额度用尽这一状态变化 | | 是 |
 | `tunnel_denied` | info | `src_ip`、`route`、`reason`（`acl`、`dest_acl`、`not_registered`、`http_disabled`、`socks5_disabled`、`auth`、`client_offline`） | | |

@@ -1,7 +1,7 @@
 <div class="row tile">
     <div class="col-md-12 col-md-auto">
         <div class="ibox float-e-margins">
-            <h3 class="ibox-title" langtag="page-edit"></h3>
+            <h3 class="ibox-title"><span langtag="page-edit"></span> <span id="form-kind"></span></h3>
             <div class="ibox-content">
                 <form class="form-horizontal resource-form">
                     <div class="resource-form-tools">
@@ -42,7 +42,7 @@
                             <div class="form-group" id="client_id">
                                 <label class="control-label font-bold" langtag="word-clientid"></label>
                                 <div class="col-sm-12">
-                                    <select class="form-control" name="client_id" data-live-search="true"></select>
+                                    <select class="form-control" name="client_id" data-live-search="true" required></select>
                                 </div>
                             </div>
                             <div class="form-group">
@@ -83,7 +83,7 @@
                             <div class="form-group" id="target">
                                 <label class="control-label font-bold" langtag="word-target"></label>
                                 <div class="col-sm-12">
-                                    <textarea class="form-control" langtag="info-suchasiplist" name="target" placeholder="" rows="4">{{.t.Target.TargetStr}}</textarea>
+                                    <textarea class="form-control" langtag="info-suchasiplist" name="target" placeholder="" rows="4" required>{{.t.Target.TargetStr}}</textarea>
                                     <span class="help-block m-b-none" langtag="info-targettunnel"></span>
                                 </div>
                             </div>
@@ -117,7 +117,6 @@
                                         <option {{if eq "" .t.Compress}}selected {{end}}value="" langtag="word-compressinherit"></option>
                                         <option {{if eq "snappy" .t.Compress}}selected {{end}}value="snappy">snappy</option>
                                         <option {{if eq "zstd" .t.Compress}}selected {{end}}value="zstd">zstd</option>
-                                        <option {{if eq "flate" .t.Compress}}selected {{end}}value="flate">flate</option>
                                         <option {{if eq "off" .t.Compress}}selected {{end}}value="off" langtag="word-compressoff"></option>
                                     </select>
                                     <span class="help-block m-b-none" langtag="info-compressalg"></span>
@@ -342,8 +341,8 @@
                             <button class="btn btn-success" onclick="submitform('edit', '{{.web_base_url}}/index/edit', $('form').serializeArray())" type="button">
                                 <i class="fa fa-fw fa-lg fa-check-circle"></i> <span langtag="word-save"></span>
                             </button>
-                            <button class="btn btn-warning" onclick="if ($('input[name=\'port\']').val() == '{{.t.Port}}') $('input[name=\'port\']').val(0); submitform('add', '{{.web_base_url}}/index/add', $('form').serializeArray())" type="button">
-                                <i class="fa fa-fw fa-lg fa-check-circle"></i> <span langtag="word-add"></span>
+                            <button class="btn btn-warning" onclick="submitform('add', '{{.web_base_url}}/index/add', saveAsNewData())" type="button">
+                                <i class="fa fa-fw fa-lg fa-copy"></i> <span langtag="word-saveasnew"></span>
                             </button>
                         </div>
                     </div>
@@ -407,7 +406,9 @@
         $("#type").val('{{.t.Mode}}');
         resetForm()
         applyResourceSectionDefaults($("form.resource-form"), $("#type").val(), true)
+        formKind()
         $("#type").on("change", function () {
+            formKind()
             resetForm()
             applyResourceSectionDefaults($("form.resource-form"), $("#type").val(), true)
         })
@@ -484,5 +485,17 @@
             noneResultsText: languages['content']['bootstrap-select']['noneResultsText'][current]
         };
         getClientList();
+    }
+    // saveAsNewData is the form for a copy: an unchanged port would clash with
+    // this tunnel, so the copy asks for a free one (0) without touching the field.
+    function saveAsNewData() {
+        return $('form').serializeArray().map(function (f) {
+            return f.name === 'port' && $.trim(f.value) === '{{.t.Port}}' ? {name: 'port', value: '0'} : f;
+        });
+    }
+    // formKind names the tunnel kind in the page title.
+    function formKind() {
+        $("#form-kind").attr("langtag", "scheme-" + $("#type").val());
+        $("body").setLang(".ibox-title");
     }
 </script>

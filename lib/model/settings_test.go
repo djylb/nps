@@ -106,6 +106,19 @@ func TestEntrySettingSet(t *testing.T) {
 	}
 }
 
+// TestEntrySettingSetList: a list setting takes one item per line, comma or
+// space; nothing is nil.
+func TestEntrySettingSetList(t *testing.T) {
+	i := slices.IndexFunc(HostSettings, func(s EntrySetting) bool { return s.Field == "SubtreeExclude" })
+	var h Host
+	if err := HostSettings[i].Set(&h, " a.com\r\nb.com, *.c.com  "); err != nil || !slices.Equal(h.SubtreeExclude, []string{"a.com", "b.com", "*.c.com"}) {
+		t.Fatalf("got %q, %v", h.SubtreeExclude, err)
+	}
+	if _ = HostSettings[i].Set(&h, " \n "); h.SubtreeExclude != nil {
+		t.Fatalf("blank: got %q", h.SubtreeExclude)
+	}
+}
+
 // TestCloneCopiesFields fails for a field added to Tunnel that Clone does not
 // copy.
 func TestCloneCopiesFields(t *testing.T) {
@@ -142,7 +155,7 @@ func TestUpdateCopiesFields(t *testing.T) {
 		"Tunnel": {"Id", "Port", "Status", "RunStatus", "Client", "Ports", "Flow", "NowConn", "TargetAddr",
 			"NoStore", "IsHttp", "Routes", "UserAuth", "HealthConfig", "Compress", "ServiceKind", "ServiceName", "Generated", "LaunchForm", "NoRelay"},
 		"Host": {"Id", "Host", "Location", "Scheme", "TlsOffload", "CertType", "CertHash", "NoStore", "IsClose",
-			"Flow", "NowConn", "Client", "Routes", "UserAuth", "HealthConfig", "Compress"},
+			"Flow", "NowConn", "Client", "Routes", "UserAuth", "HealthConfig", "Compress", "Subtree", "SubtreeExclude"},
 	}
 	for kind, pair := range map[string][2]any{"Tunnel": {new(Tunnel), new(Tunnel)}, "Host": {new(Host), new(Host)}} {
 		dst, src := pair[0], pair[1]

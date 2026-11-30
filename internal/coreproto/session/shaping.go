@@ -37,30 +37,37 @@ func newShapingPlan(raw []byte) (*shapingPlan, error) {
 	return &shapingPlan{raw: bytes.Clone(raw), profile: pr, handshake: pr.Handshake()}, nil
 }
 
-// sessionShaper is what SetShaper takes for a session started on boot: the
-// records of each pipe follow its own kind, the budget that of boot. A nil p
-// is no shaping.
-func (p *shapingPlan) sessionShaper(boot zmux.CarrierKind) (zmux.ShaperFactory, func() shaping.Budget) {
+// sessionPolicy is the shaping policy of a session in role: the records of
+// each pipe follow its own kind, the handshakes their kind's entry, and the
+// budget the session_budget of the direction role sends. A nil p is no
+// shaping.
+func (p *shapingPlan) sessionPolicy(role zmux.Role) *zmux.ShapingPolicy {
 	if p == nil {
-		return nil, nil
+		return nil
 	}
-	return p.profile.Factory(), p.profile.Budget(boot)
+	return p.profile.Policy(role)
 }
 
-// nestedShaper is what a nested session takes: the entry of its direct paths,
-// and nothing on a relay, whose stream the outer session shapes. A nil p is no
-// shaping.
-func (p *shapingPlan) nestedShaper() (zmux.ShaperFactory, func() shaping.Budget) {
-	f, budget := p.sessionShaper(zmux.CarrierQUIC)
-	if f == nil {
-		return nil, nil
+// nestedPolicy is the policy of a nested session: the entry of its direct
+// paths, and nothing on a relay, whose stream the outer session shapes. A nil
+// p is no shaping.
+func (p *shapingPlan) nestedPolicy(role zmux.Role) *zmux.ShapingPolicy {
+	pol := p.sessionPolicy(role)
+	if pol == nil {
+		return nil
 	}
-	return func(sp zmux.ShapedPipe) shaping.Shaper {
+	f, h := pol.Factory, pol.Handshake
+	pol.Factory = func(sp zmux.ShapedPipe) shaping.Shaper {
 		if !isDirectCarrier(sp.Carrier) {
 			return nil
 		}
 		return f(sp)
-	}, budget
+	}
+	// A handshake on a relay is no direct path's: planned by none.
+	pol.Handshake = func(v *shaping.HandshakeView, u *shaping.UnitPlan) bool {
+		return v.Kind != zmux.CarrierQUIC.String() || h(v, u)
+	}
+	return pol
 }
 
 // SetShaping replaces the bundle used with the clients whose switch is on, nil
@@ -110,8 +117,9 @@ func (s *serverSession) follow(p *shapingPlan) {
 	if s.t.plan.Swap(p) == p {
 		return
 	}
-	f, budget := p.sessionShaper(s.t.kind)
-	s.zc.SetShaper(f, budget)
+	if err := s.zc.SetShaper(p.sessionPolicy(zmux.RoleServer)); err != nil {
+		log.Debug("shaping not applied", "err", err)
+	}
 }
 
 // sessionConfig is zmux.ListenerConfig.SessionConfig: base, shaped from the
@@ -131,18 +139,8 @@ func (a *Acceptor) sessionConfig(base *zmux.Config, admitted any) *zmux.Config {
 	}
 	t.plan.Store(p)
 	cfg := base.Clone()
-	cfg.HandshakeShaper = t.joinShape
-	cfg.Shaper, cfg.ShapingBudget = p.sessionShaper(t.kind)
+	cfg.Shaping = p.sessionPolicy(zmux.RoleServer)
 	return cfg
-}
-
-// joinShape plans the Join messages of the session; true without a bundle, so
-// that no message counts as unplanned.
-func (t *ticket) joinShape(v *shaping.HandshakeView, u *shaping.UnitPlan) bool {
-	if p := t.plan.Load(); p != nil {
-		return p.handshake(v, u)
-	}
-	return true
 }
 
 // handshake plans the reply of the Establish whose Handle Resolve saw; a
@@ -204,16 +202,18 @@ type nestedShaping struct {
 	slot *planSlot
 	used atomic.Pointer[shapingPlan] // the bundle the session has
 	zc   *zmux.Conn                  // set by attach; under slot.mu
+	role zmux.Role                   // the nested session's: the visitor dials, the provider serves
 }
 
-func (d *Dialer) nestedShaping() *nestedShaping { return &nestedShaping{slot: d.plans} }
+func (d *Dialer) nestedShaping(role zmux.Role) *nestedShaping {
+	return &nestedShaping{slot: d.plans, role: role}
+}
 
 // configure shapes the session cfg starts from its first record.
 func (n *nestedShaping) configure(cfg *zmux.Config) *zmux.Config {
 	p := n.slot.plan.Load()
 	n.used.Store(p)
-	cfg.HandshakeShaper = n.slot.handshake
-	cfg.Shaper, cfg.ShapingBudget = p.nestedShaper()
+	cfg.Shaping = p.nestedPolicy(n.role)
 	return cfg
 }
 
@@ -239,17 +239,9 @@ func (n *nestedShaping) follow(p *shapingPlan) {
 	if n.used.Swap(p) == p {
 		return
 	}
-	f, budget := p.nestedShaper()
-	n.zc.SetShaper(f, budget)
-}
-
-// joinShape plans the Join messages of the Dialer's sessions; true without a
-// bundle, so that no message counts as unplanned.
-func (d *Dialer) joinShape(v *shaping.HandshakeView, u *shaping.UnitPlan) bool {
-	if p := d.plan(); p != nil {
-		return p.handshake(v, u)
+	if err := n.zc.SetShaper(p.nestedPolicy(n.role)); err != nil {
+		log.Debug("nested shaping not applied", "err", err)
 	}
-	return true
 }
 
 // establishShape is the Shaper of the next Establish, nil without a bundle.
@@ -280,6 +272,7 @@ func (s *clientSession) applyShaping(raw []byte) {
 		return
 	}
 	s.plan = next
-	f, budget := next.sessionShaper(s.boot)
-	s.zc.SetShaper(f, budget)
+	if err := s.zc.SetShaper(next.sessionPolicy(zmux.RoleClient)); err != nil {
+		log.Debug("shaping not applied", "err", err)
+	}
 }

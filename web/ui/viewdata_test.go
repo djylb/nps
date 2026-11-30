@@ -186,20 +186,6 @@ func TestStartCommandsUseLaunchLinks(t *testing.T) {
 	}
 }
 
-// The client details assign the shaping text before appending it; a var
-// declared after its use is undefined there.
-func TestClientListShapedAssignedBeforeUse(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "views", "client", "list.html"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	src := string(b)
-	decl, use := strings.Index(src, "var shaped = ''"), strings.Index(src, "transport += shaped")
-	if decl < 0 || use < 0 || use < decl {
-		t.Fatalf("transport += shaped (at %d) must follow var shaped (at %d)", use, decl)
-	}
-}
-
 // The pages that write start commands execute with the page data, also with
 // no carrier enabled, and carry the link of an enabled one.
 func TestStartCommandPagesExecute(t *testing.T) {

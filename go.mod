@@ -5,42 +5,45 @@ go 1.27
 require (
 	github.com/araddon/dateparse v0.0.0-20210429162001-6b43995a97de
 	github.com/beevik/ntp v1.6.0
-	github.com/brianvoe/gofakeit/v7 v7.18.10
+	github.com/brianvoe/gofakeit/v7 v7.18.11
 	github.com/caddyserver/certmagic v0.25.6
 	github.com/dchest/captcha v1.1.0
-	github.com/djylb/byterate v0.0.0-20261122060128-f8527e0128d2
-	github.com/djylb/geomatch v0.0.0-20261121070142-336d323f8e05
-	github.com/djylb/guard v0.0.0-20261121065206-f7fc37908331
-	github.com/djylb/holepunch v0.0.0-20261121064619-a04921f52898
-	github.com/djylb/holepunch/quicpath v0.0.0-20261121064619-a04921f52898
-	github.com/djylb/lifecycle v0.0.0-20261122114950-c718e1697155
-	github.com/djylb/netx v0.0.0-20261122082912-c25ca8c3a7d1
-	github.com/djylb/portmux v0.0.0-20261122084647-d6c9fcb7fa2b
-	github.com/djylb/selfupdate v0.0.0-20261114151835-165eed6f084d
-	github.com/djylb/shapebundle v0.0.0-20261122084652-050e57af808a
-	github.com/djylb/slogx v0.0.0-20261117170327-810bc7ea58d2
-	github.com/djylb/timeshim v0.0.0-20261121052148-1ed9b7a27ad0
-	github.com/djylb/upstream v0.0.0-20261122060130-77b4afe9cc8c
+	github.com/djylb/byterate v0.0.0-20261127182752-d970e7688533
+	github.com/djylb/cfgfile v0.0.0-20261129135946-e2cfb1371184
+	github.com/djylb/compress v0.0.0-20261129135551-ee2df513c874
+	github.com/djylb/compress/snappy v0.0.0-20261129135551-ee2df513c874
+	github.com/djylb/compress/zstd v0.0.0-20261129135551-ee2df513c874
+	github.com/djylb/geomatch v0.0.0-20261127122209-9a87e3b26cec
+	github.com/djylb/guard v0.0.0-20261128125011-2f7a83fe12e8
+	github.com/djylb/holepunch v0.0.0-20261129144115-7c949bd90120
+	github.com/djylb/lifecycle v0.0.0-20261129135747-b5e08c334767
+	github.com/djylb/netx v0.0.0-20261129135958-56ad94a089e3
+	github.com/djylb/portmux v0.0.0-20261129141127-c6e1fa124067
+	github.com/djylb/selfupdate v0.0.0-20261129140144-d3845473c42c
+	github.com/djylb/shapebundle v0.0.0-20261130102033-705248c2618e
+	github.com/djylb/slogx v0.0.0-20261128124918-eb418b212eac
+	github.com/djylb/timeshim v0.0.0-20261129010139-fb420a78a208
+	github.com/djylb/upstream v0.0.0-20261129064626-d8bd075e449e
 	github.com/gin-gonic/gin v1.12.0
 	github.com/go-viper/encoding/ini v0.1.1
 	github.com/golang/snappy v1.0.0
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/sessions v1.4.0
 	github.com/kardianos/service v1.3.0
-	github.com/klauspost/compress v1.20.5
-	github.com/quic-go/quic-go v0.65.0
+	github.com/quic-go/quic-go v0.66.0
 	github.com/shirou/gopsutil/v4 v4.26.10
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	github.com/spf13/pflag v1.1.0
 	github.com/spf13/viper v1.21.0
-	github.com/xtaci/kcp-go/v5 v5.7.8
-	github.com/zmuxio/zmux-go v1.5.7
-	github.com/zmuxio/zmux-go/seal v1.5.7
-	github.com/zmuxio/zmux-go/zmuxquic v1.5.7
-	github.com/zmuxio/zmux-go/zmuxws v1.5.7
+	github.com/xtaci/kcp-go/v5 v5.7.11
+	github.com/zmuxio/zmux-go v1.6.5
+	github.com/zmuxio/zmux-go/seal v1.6.5
+	github.com/zmuxio/zmux-go/zmuxquic v1.6.5
+	github.com/zmuxio/zmux-go/zmuxws v1.6.5
 	go.uber.org/zap v1.28.0
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/crypto v0.59.0
+	golang.org/x/crypto/x509roots/fallback v0.0.0-20261123192653-4dc4fb521066
 	golang.org/x/net v0.63.0
 )
 
@@ -65,6 +68,7 @@ require (
 	github.com/gorilla/securecookie v1.1.2 // indirect
 	github.com/json-iterator/go v1.1.12 // indirect
 	github.com/juju/ratelimit v1.0.2 // indirect
+	github.com/klauspost/compress v1.20.5 // indirect
 	github.com/klauspost/cpuid/v2 v2.4.2 // indirect
 	github.com/klauspost/reedsolomon v1.14.2 // indirect
 	github.com/leodido/go-urn v1.5.0 // indirect
@@ -76,7 +80,7 @@ require (
 	github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd // indirect
 	github.com/modern-go/reflect2 v1.0.2 // indirect
 	github.com/pelletier/go-toml/v2 v2.4.3 // indirect
-	github.com/pion/transport/v5 v5.1.5 // indirect
+	github.com/pion/transport/v5 v5.1.6 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/power-devops/perfstat v0.0.0-20260916203055-22a1a467d9f0 // indirect
 	github.com/puzpuzpuz/xsync/v4 v4.5.0 // indirect

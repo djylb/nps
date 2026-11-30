@@ -4,7 +4,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
-	"net/http"
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -447,6 +447,7 @@ func (s *DbUtils) DelHost(id int) error {
 	v, existed := s.JsonDb.Hosts.LoadAndDelete(id)
 	if existed {
 		s.JsonDb.hostIndex.Remove(v.(*model.Host).Host, id)
+		s.JsonDb.routes.Delete(id)
 	}
 	s.JsonDb.indexHost(id)
 	logStoreError(s.JsonDb.StoreHostToJsonFile())
@@ -454,25 +455,6 @@ func (s *DbUtils) DelHost(id int) error {
 		s.hostDeleted(v.(*model.Host))
 	}
 	return nil
-}
-
-func (s *DbUtils) IsHostExist(h *model.Host) bool {
-	var exist bool
-	if h.Location == "" {
-		h.Location = "/"
-	}
-	s.JsonDb.Hosts.Range(func(key, value any) bool {
-		v := value.(*model.Host)
-		if v.Location == "" {
-			v.Location = "/"
-		}
-		if v.Id != h.Id && v.Host == h.Host && h.Location == v.Location && (v.Scheme == "all" || v.Scheme == h.Scheme) {
-			exist = true
-			return false
-		}
-		return true
-	})
-	return exist
 }
 
 func (s *DbUtils) IsHostModify(h *model.Host) bool {
@@ -500,8 +482,8 @@ func (s *DbUtils) IsHostModify(h *model.Host) bool {
 }
 
 func (s *DbUtils) NewHost(t *model.Host) error {
-	if t.Location == "" {
-		t.Location = "/"
+	if err := model.NormalizeHostRoute(t); err != nil {
+		return err
 	}
 	if t.Scheme != "all" && t.Scheme != "http" && t.Scheme != "https" {
 		t.Scheme = "all"
@@ -515,6 +497,7 @@ func (s *DbUtils) NewHost(t *model.Host) error {
 	t.Flow = newEntryFlow(t.Flow)
 	t.Flow.SetOwner(hostOwnerArgs(t)...)
 	t.CompileSourceLists(acl.ScopeUser, hostOwner(t))
+	s.JsonDb.compileRoute(t)
 	s.JsonDb.Hosts.Store(t.Id, t)
 	s.JsonDb.indexHost(t.Id)
 	logStoreError(s.JsonDb.StoreHostToJsonFile())
@@ -528,6 +511,7 @@ func (s *DbUtils) SaveHost(h *model.Host, oldHost string) error {
 		s.JsonDb.hostIndex.Remove(oldHost, h.Id)
 		s.JsonDb.hostIndex.Add(h.Host, h.Id)
 	}
+	s.JsonDb.compileRoute(h)
 	err := s.JsonDb.StoreHostToJsonFile()
 	s.HostChanged(h)
 	return err
@@ -650,6 +634,7 @@ func (s *DbUtils) UpdateClient(t *model.Client) error {
 	if v, ok := s.JsonDb.Clients.Load(t.Id); ok {
 		c := v.(*model.Client)
 		t.ConnectionHistory = c.ConnectionHistory
+		t.KeepSeen(c.LastSeenTime())
 		if c.Id > 0 {
 			s.JsonDb.vkeyIndex.Remove(crypt.Blake2b(c.VerifyKey))
 		}
@@ -731,93 +716,6 @@ func (s *DbUtils) GetHostById(id int) (h *model.Host, err error) {
 	return
 }
 
-// GetInfoByHost get key by host from x
-func (s *DbUtils) GetInfoByHost(host string, r *http.Request) (h *model.Host, err error) {
-	host = strings.TrimSuffix(strings.ToLower(netaddr.Host(host)), ".")
-	hostLength := len(host)
-
-	requestPath := r.RequestURI
-	if requestPath == "" {
-		requestPath = "/"
-	}
-
-	scheme := r.URL.Scheme
-
-	ids := s.JsonDb.hostIndex.Lookup(host)
-	if len(ids) == 0 {
-		return nil, errors.New("the host could not be parsed")
-	}
-
-	var bestMatch *model.Host
-	var bestDomainLength int
-	var bestLocationLength int
-	for _, id := range ids {
-		value, ok := s.JsonDb.Hosts.Load(id)
-		if !ok {
-			continue
-		}
-		v := value.(*model.Host)
-
-		if v.IsClose || (v.Scheme != "all" && v.Scheme != scheme) {
-			continue
-		}
-
-		curDomainLength := len(strings.TrimPrefix(v.Host, "*"))
-		if hostLength < curDomainLength {
-			continue
-		}
-
-		name := strings.ToLower(v.Host)
-		equaled := name == host
-		matched := equaled || (strings.HasPrefix(name, "*") && strings.HasSuffix(host, name[1:]))
-		if !matched {
-			continue
-		}
-
-		location := v.Location
-		if location == "" {
-			location = "/"
-		}
-
-		if !strings.HasPrefix(requestPath, location) {
-			continue
-		}
-
-		curLocationLength := len(location)
-		if bestMatch == nil {
-			bestMatch = v
-			bestDomainLength = curDomainLength
-			bestLocationLength = curLocationLength
-			continue
-		}
-		if curLocationLength > bestLocationLength {
-			bestMatch = v
-			bestDomainLength = curDomainLength
-			bestLocationLength = curLocationLength
-			continue
-		}
-		if curLocationLength == bestLocationLength {
-			if curDomainLength > bestDomainLength {
-				bestMatch = v
-				bestDomainLength = curDomainLength
-				bestLocationLength = curLocationLength
-				continue
-			}
-			if equaled {
-				bestMatch = v
-				bestDomainLength = curDomainLength
-				bestLocationLength = curLocationLength
-				continue
-			}
-		}
-	}
-
-	if bestMatch != nil {
-		return bestMatch, nil
-	}
-	return nil, errors.New("the host could not be parsed")
-}
-
 // FindCertByHost returns the host entry that terminates TLS for the server
 // name host. An entry for the exact name beats a wildcard one, and a longer
 // wildcard suffix a shorter one; among entries for the same name, one with
@@ -894,10 +792,7 @@ func (r certHostRank) better(o certHostRank) bool {
 func rankCertHost(v *model.Host, host string) (certHostRank, bool) {
 	name := strings.TrimSuffix(strings.ToLower(v.Host), ".")
 	hv := v.View()
-	r := certHostRank{id: v.Id, location: len(v.Location), tls: hv.HasCert() || hv.AutoSSL}
-	if v.Location == "" {
-		r.location = 1
-	}
+	r := certHostRank{id: v.Id, location: certLocationRank(v), tls: hv.HasCert() || hv.AutoSSL}
 	if name == host {
 		r.exact = true
 		return r, true
@@ -908,6 +803,16 @@ func rankCertHost(v *model.Host, host string) (certHostRank, bool) {
 	}
 	r.suffix = len(suffix)
 	return r, true
+}
+
+// certLocationRank is the location length rankCertHost compares: that of a
+// prefix, the most for other kinds, so that the entry for "/" wins.
+func certLocationRank(v *model.Host) int {
+	l, err := model.ParseLocation(v.RouteSettings().Location)
+	if err != nil || !l.IsPrefix() {
+		return math.MaxInt
+	}
+	return len(l.Path)
 }
 
 // RangeClientCertHosts calls fn, until it returns false, for each host entry
@@ -961,7 +866,7 @@ func (s *DbUtils) ClientEntryCount(c *model.Client) (num int) {
 func (s *DbUtils) ClientHost(c *model.Client, h *model.Host) (hh *model.Host, exist bool) {
 	s.JsonDb.Hosts.Range(func(key, value any) bool {
 		v := value.(*model.Host)
-		if v.Client.Id == c.Id && v.Host == h.Host && h.Location == v.Location {
+		if v.Client.Id == c.Id && v.Host == h.Host && sameRoute(h.Location, v.Location) {
 			exist = true
 			hh = v
 			return false
@@ -969,4 +874,14 @@ func (s *DbUtils) ClientHost(c *model.Client, h *model.Host) (hh *model.Host, ex
 		return true
 	})
 	return
+}
+
+// sameRoute reports whether locations a and b have one route key.
+func sameRoute(a, b string) bool {
+	ka, okA := model.RouteKey("", a)
+	kb, okB := model.RouteKey("", b)
+	if !okA || !okB {
+		return a == b
+	}
+	return ka == kb
 }

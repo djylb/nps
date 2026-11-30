@@ -109,7 +109,7 @@ func templateAt(path string) (*template.Template, error) {
 	if err != nil {
 		return nil, err
 	}
-	tpl, err := template.New(filepath.Base(path)).Parse(string(content))
+	tpl, err := template.New(filepath.Base(path)).Funcs(templateFuncs).Parse(string(content))
 	if err != nil {
 		return nil, err
 	}

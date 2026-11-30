@@ -8,14 +8,15 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"log/slog"
+	"math"
+	"net"
 	"net/netip"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/djylb/holepunch"
 	"github.com/djylb/holepunch/coord"
 	"github.com/djylb/holepunch/natprobe"
 	"github.com/djylb/holepunch/protocol"
@@ -34,23 +35,25 @@ const (
 	p2pHandshakeTimeout = 10 * time.Second
 	// p2pJoinTimeout bounds the wait for the invited provider's join.
 	p2pJoinTimeout = 10 * time.Second
-	// p2pSTUNRefresh is how often the STUN servers' names are resolved again,
-	// p2pSTUNRetry while the last resolution found none.
-	p2pSTUNRefresh = 6 * time.Hour
-	p2pSTUNRetry   = time.Minute
+	// p2pSlots is how many addresses one session announces the observers at
+	// per address family: a family has 16 observers, three ports each.
+	p2pSlots = 5
 )
 
 // P2PConfig configures the bridge's P2P service: the NAT observers and the
 // coordinator that pairs a visitor with a provider.
 type P2PConfig struct {
-	// BasePort is the first of the observers' three UDP ports; they listen
-	// on 0.0.0.0 and, when the host allows it, on ::. 0 lets the kernel
-	// choose.
+	// BasePort is the first of the observers' three UDP ports, up to 65533,
+	// 0 lets the kernel choose;
+	// they listen on 0.0.0.0 and, when IPv6 is set and the host allows it,
+	// on ::.
 	BasePort int
 	// IP is p2p_ip: the addresses (IPs or host names, comma separated)
 	// announced to the clients; 0.0.0.0 and :: detect the host's IPv4 and
 	// IPv6 address.
-	IP          string
+	IP string
+	// IPv6 lets the observers listen on :: too (p2p_ip allows IPv6).
+	IPv6        bool
 	STUNServers []string          // host:port of public STUN servers handed to the clients; empty: none
 	Timeouts    protocol.Timeouts // zero fields take the library defaults
 	// PortMapping enables the clients' port mapping methods.
@@ -59,14 +62,11 @@ type P2PConfig struct {
 
 // p2pService runs the P2P sessions of a bridge.
 type p2pService struct {
-	probe    *natprobe.Server
-	co       *coord.Coordinator
+	host     *coord.Host
 	tlsCfg   *tls.Config
 	announce *p2pAnnouncer
-	stun     atomic.Pointer[[]netip.AddrPort]
 	ctx      context.Context // ends when the service closes
 	cancel   context.CancelFunc
-	wg       sync.WaitGroup // the STUN refresher
 
 	succeeded, failed atomic.Int64
 
@@ -108,7 +108,7 @@ func (b *p2pBucket) take(now time.Time, rate, burst float64) bool {
 }
 
 // admit takes a request of a visitor node from the budgets; done releases
-// it when it ends without a session (a session releases it in onResult).
+// it when the request or its session ends.
 func (p *p2pService) admit(clientID int, nodeUUID string) bool {
 	now := time.Now()
 	key := strconv.Itoa(clientID) + "/" + nodeUUID
@@ -185,13 +185,11 @@ func newP2PService(cfg P2PConfig, cert tls.Certificate) (*p2pService, error) {
 	if len(cert.Certificate) == 0 {
 		return nil, errors.New("p2p: no bridge certificate")
 	}
-	reg, probe, err := startObservers(cfg.BasePort, p2pLog.With("part", "observers"))
-	if err != nil {
-		return nil, err
+	if cfg.BasePort < 0 || cfg.BasePort > math.MaxUint16-2 {
+		return nil, fmt.Errorf("p2p: base port %d out of range", cfg.BasePort)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	svc := &p2pService{
-		probe:    probe,
 		tlsCfg:   &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}},
 		announce: newP2PAnnouncer(cfg.IP),
 		ctx:      ctx,
@@ -201,115 +199,121 @@ func newP2PService(cfg P2PConfig, cert tls.Certificate) (*p2pService, error) {
 		clients:  make(map[int]*p2pBucket),
 		inflight: make(map[int]int),
 	}
-	svc.co, err = coord.New(coord.Config{
-		Registry: reg,
-		Timeouts: cfg.Timeouts,
-		Policy:   &protocol.Policy{PortMapping: cfg.PortMapping},
-		OnResult: svc.onResult,
+	// The wildcard sockets follow addresses that change at run time and
+	// reply from the address each probe was sent to, so one set serves every
+	// address of the host: each peer gets the observers announced at the
+	// addresses p2pAnnouncer lists for it. The IPv6 group is left out when
+	// the host has no IPv6.
+	groups := []natprobe.ObserverGroup{{Bind: netip.IPv4Unspecified(), Slots: p2pSlots}}
+	if cfg.IPv6 {
+		groups = append(groups, natprobe.ObserverGroup{Bind: netip.IPv6Unspecified(), Slots: p2pSlots, Optional: true})
+	}
+	host, err := coord.NewHost(ctx, coord.HostConfig{
+		Env: holepunch.Env{Logger: p2pLog},
+		// The bridge authorizes a pair before it asks for it.
+		Policy:      holepunch.PolicyFuncs{Pair: func(context.Context, holepunch.PeerID, holepunch.PeerID) error { return nil }},
+		Announce:    svc.announceFor,
+		PortMapping: cfg.PortMapping,
+		Groups:      groups,
+		BasePort:    uint16(cfg.BasePort),
+		STUN:        cfg.STUNServers,
+		Timeouts:    cfg.Timeouts,
+		Families:    p2pFamilies(cfg.IPv6),
 	})
 	if err != nil {
 		cancel()
-		_ = probe.Close()
 		return nil, err
 	}
-	svc.wg.Go(func() { svc.refreshSTUN(ctx, cfg.STUNServers) })
+	svc.host = host
+	if d := host.Diagnose(); cfg.IPv6 && !d.IPv6 {
+		p2pLog.Warn("observers listen on ipv4 only", "warnings", d.Warnings)
+	}
 	return svc, nil
 }
 
-// p2pSlots is how many addresses one session announces the observers at per
-// address family: natprobe allows 16 observers of a family, three ports each.
-const p2pSlots = 5
-
-// startObservers starts natprobe on UDP basePort..basePort+2 of the
-// wildcard addresses of both families, or of IPv4 alone when the host has no
-// IPv6. Binding the wildcard follows addresses that change at run time, and
-// a wildcard socket replies from the address each probe was sent to, so one
-// set of sockets serves every address of the host: each session announces
-// the observers at up to p2pSlots addresses of each family that its client
-// may reach (p2pAnnouncer, natprobe.Server.ProbeSpecAt). Whether an
-// observation counts as public or LAN evidence follows each announced
-// address.
-func startObservers(basePort int, logger *slog.Logger) (*natprobe.Registry, *natprobe.Server, error) {
-	v4 := natprobe.ObserverGroup{Bind: netip.IPv4Unspecified(), Slots: p2pSlots}
-	v6 := natprobe.ObserverGroup{Bind: netip.IPv6Unspecified(), Slots: p2pSlots}
-	var dualErr error
-	for _, groups := range [][]natprobe.ObserverGroup{{v4, v6}, {v4}} {
-		reg := natprobe.NewRegistry(natprobe.RegistryConfig{})
-		probe, err := natprobe.NewServer(natprobe.ServerConfig{Registry: reg, Groups: groups, BasePort: basePort, Logger: logger})
-		if err != nil {
-			return nil, nil, err
-		}
-		if err = probe.Start(); err == nil {
-			if dualErr != nil {
-				p2pLog.Warn("observers listen on ipv4 only", "err", dualErr)
-			}
-			return reg, probe, nil
-		}
-		_ = probe.Close()
-		if dualErr != nil {
-			return nil, nil, err
-		}
-		dualErr = err
+// p2pFamilies keeps IPv6 out of the sessions when p2p_ip names no IPv6;
+// nil allows both families.
+func p2pFamilies(ipv6 bool) []protocol.Family {
+	if ipv6 {
+		return nil
 	}
-	return nil, nil, dualErr
+	return []protocol.Family{protocol.FamilyUDP4}
 }
 
 func (p *p2pService) close() {
 	p.cancel()
-	p.wg.Wait()
-	_ = p.co.Close()
-	_ = p.probe.Close()
+	_ = p.host.Close()
 }
 
-// spec is the ProbeSpec of one client: natprobe's observers announced at
-// the client's candidate addresses in order of preference, and the STUN
-// servers as last resolved.
-func (p *p2pService) spec(c *conn.Conn, reportedServerIP string, trusted bool) *protocol.ProbeSpec {
-	return p.specAt(p.announce.candidates(p.ctx, reportedServerIP, trusted, c.RemoteAddr(), c.LocalAddr())...)
+// announceFor lists the addresses a peer probes the observers at.
+func (p *p2pService) announceFor(ctx context.Context, info coord.AnnounceInfo) []netip.Addr {
+	return p.announce.candidates(ctx, info.ReportedServer, info.Client, info.ControlLocal)
 }
 
-// specAt is the ProbeSpec with the observers announced at addrs, up to
-// p2pSlots of each family in order (natprobe.Server.ProbeSpecAt keeps the
-// first addresses when the spec is full); a family without an address has
-// no observers.
-func (p *p2pService) specAt(addrs ...netip.Addr) *protocol.ProbeSpec {
-	spec := p.probe.ProbeSpecAt(addrs...)
-	if s := p.stun.Load(); s != nil {
-		spec.STUN = *s
+// p2pAddrs are the addresses of a peer's control stream c as this server
+// sees them, with the server address the peer reported when trusted.
+func p2pAddrs(c net.Conn, reportedServerIP string, trusted bool) coord.PeerAddresses {
+	addrs := coord.PeerAddresses{Client: addrIP(c.RemoteAddr()), ControlLocal: addrIP(c.LocalAddr())}
+	if ip, err := netip.ParseAddr(reportedServerIP); trusted && err == nil {
+		addrs.ReportedServer = ip.Unmap().WithZone("")
 	}
-	return &spec
+	return addrs
 }
 
-// refreshSTUN resolves the STUN servers now and again every p2pSTUNRefresh
-// (p2pSTUNRetry while none resolved) until ctx ends.
-func (p *p2pService) refreshSTUN(ctx context.Context, servers []string) {
-	if len(servers) == 0 {
+// p2pLabels name the parties of a pair in its log lines.
+type p2pLabels struct {
+	invite                  string // the invitation id, "" for the core protocol
+	tunnel, visitor, server int
+}
+
+// open opens the pair of a visitor and the provider responder: the
+// visitor, whose stream it consumes, probes while the provider joins.
+// release ends the pairing's context; it is called once the pair is over.
+func (p *p2pService) open(ctx context.Context, visitor coord.Peer, responder string, background bool) (pp *coord.PendingPair, release func(), err error) {
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(p.ctx, cancel)
+	release = func() { stop(); cancel() }
+	var opts coord.PairOptions
+	if background {
+		opts.Mode = protocol.ModeBackground
+	}
+	pp, err = p.host.Open(ctx, visitor, holepunch.PeerID(responder), opts)
+	if err != nil {
+		release()
+		return nil, nil, err
+	}
+	return pp, release, nil
+}
+
+// report logs the outcome of a pair.
+func (p *p2pService) report(l p2pLabels, res coord.PairResult, err error) {
+	args := []any{"session", res.SessionID, "tunnel", l.tunnel, "client", l.visitor, "peer", l.server}
+	if l.invite != "" {
+		args = append(args, "invite", l.invite)
+	}
+	if err == nil {
+		n := p.succeeded.Add(1)
+		family := ""
+		if path := res.Path[0]; path != nil {
+			family = string(path.Family)
+		}
+		slogx.Emit(context.Background(), p2pLog, &logevent.P2PConnected, append(args, "via", "direct", "family", family,
+			"rounds", res.Rounds, "pair", res.PairClass, "connected_total", n, "failed_total", p.failed.Load())...)
 		return
 	}
-	for {
-		addrs, err := natprobe.ResolveSTUN(ctx, nil, servers)
-		if ctx.Err() != nil {
-			return
-		}
-		if err != nil {
-			p2pLog.Warn("stun servers left out", "err", strings.ReplaceAll(err.Error(), "\n", "; "))
-		}
-		if len(addrs) > 0 || p.stun.Load() == nil {
-			p.stun.Store(&addrs)
-		}
-		p2pLog.Debug("stun servers resolved", "addrs", addrs)
-		wait := p2pSTUNRefresh
-		if len(*p.stun.Load()) == 0 {
-			wait = p2pSTUNRetry
-		}
-		t := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			t.Stop()
-			return
-		case <-t.C:
-		}
+	n := p.failed.Add(1)
+	args = append(args, "err", err)
+	if he, ok := errors.AsType[*holepunch.Error](err); ok {
+		args = append(args, "reason", he.Reason, "detail", he.Detail, "side", he.AbortedBy, "advice", he.Advice)
 	}
+	slogx.Emit(context.Background(), p2pLog, &logevent.P2PFailed, append(args, "connected_total", p.succeeded.Load(), "failed_total", n)...)
+}
+
+// abort ends a pair whose provider will not join, the reason sent to the
+// waiting visitor, and logs it.
+func (p *p2pService) abort(pp *coord.PendingPair, l p2pLabels, reason protocol.Reason, detail string) {
+	pp.Abort(reason, protocol.Detail(detail))
+	p.report(l, coord.PairResult{}, &holepunch.Error{Reason: reason, Detail: protocol.Detail(detail)})
 }
 
 // invite records an invitation for the provider; drop removes it.
@@ -358,32 +362,8 @@ func (p *p2pService) claim(id string, providerID int, token string, j p2pJoined)
 	return nil
 }
 
-func (p *p2pService) onResult(r coord.Result) {
-	task, _ := strconv.Atoi(r.Labels["task"])
-	provider, _ := strconv.Atoi(r.Labels["provider"])
-	visitor, err := strconv.Atoi(r.Labels["visitor"])
-	if err == nil {
-		p.done(visitor)
-	}
-	if r.Outcome == coord.OutcomeSucceeded {
-		n := p.succeeded.Add(1)
-		family := ""
-		if r.Winner != nil {
-			family = string(r.Winner.Family)
-		}
-		slogx.Emit(context.Background(), p2pLog, &logevent.P2PConnected, "session", r.SessionID, "tunnel", task, "client", visitor,
-			"peer", provider, "via", "direct", "family", family, "rounds", len(r.Rounds), "pair", r.PairClass,
-			"connected_total", n, "failed_total", p.failed.Load())
-		return
-	}
-	n := p.failed.Add(1)
-	slogx.Emit(context.Background(), p2pLog, &logevent.P2PFailed, "session", r.SessionID, "tunnel", task, "client", visitor,
-		"peer", provider, "outcome", r.Outcome, "reason", r.Reason, "detail", r.Detail, "side", r.FailedRole,
-		"advice", r.Retry.Advice, "connected_total", p.succeeded.Load(), "failed_total", n)
-}
-
 // handleP2PVisitor serves a WorkP2P stream: it checks the request and
-// admits it to the visitor's budgets, then opens the session.
+// admits it to the visitor's budgets, then runs the session.
 func (s *Bridge) handleP2PVisitor(c *conn.Conn, id int, caps legacy.Caps, uuid, tunnelType string) {
 	ip, port := srcIPPort(c.RemoteAddr())
 	if !caps.P2P {
@@ -410,106 +390,107 @@ func (s *Bridge) handleP2PVisitor(c *conn.Conn, id int, caps legacy.Caps, uuid, 
 		_ = c.Close()
 		return
 	}
-	if !s.openP2PSession(svc, c, id, uuid, tunnelType, req) {
-		svc.done(id)
-	}
+	defer svc.done(id)
+	s.runP2PSession(svc, c, id, uuid, tunnelType, req)
 }
 
-// openP2PSession runs an admitted visitor request: it invites the provider,
-// opens the session and attaches the visitor's stream, turned into TLS, at
-// once, so that the visitor measures its NAT while the provider joins; the
-// provider's stream follows when it joins, its observers announced at the
-// server address it reports then. It reports whether a session was opened,
-// which releases the request in onResult.
-func (s *Bridge) openP2PSession(svc *p2pService, c *conn.Conn, id int, uuid, tunnelType string, req legacy.P2PRequest) bool {
+// runP2PSession runs an admitted visitor request: it invites the provider,
+// answers the visitor, turns its stream into TLS and opens the pair, so that
+// the visitor probes while the provider joins; the provider's stream, turned
+// into TLS, joins the pair when the provider answers.
+func (s *Bridge) runP2PSession(svc *p2pService, c *conn.Conn, id int, uuid, tunnelType string, req legacy.P2PRequest) {
 	g := s.secrets.get(req.Grant, id, uuid)
 	if g == nil {
 		refuseP2P(c, id, legacy.P2PCodeRefused, "unknown or revoked grant: attach again")
-		return false
+		return
 	}
 	t := g.tunnel
 	node, code, msg := s.secretProvider(g)
 	if code != "" {
 		refuseP2P(c, id, code, msg)
-		return false
+		return
 	}
 	if !g.invited(node) {
 		refuseP2P(c, id, legacy.P2PCodeRefused, "the grant was revoked")
-		return false
+		return
 	}
 	inviteID, token, inv, drop, err := svc.invite(t.Client.Id)
 	if err != nil {
 		refuseP2P(c, id, legacy.P2PCodeBusy, err.Error())
-		return false
+		return
 	}
 	defer drop()
 	invite := legacy.P2PInvite{SessionID: inviteID, Token: token, Policy: g.wire, Grant: g.id, Tunnel: t.Id, Route: t.LogRoute(), Visitor: id}
 	if err := node.sendSignal(legacy.P2PPunchStart, invite, p2pHandshakeTimeout); err != nil {
 		refuseP2P(c, id, legacy.P2PCodeOffline, fmt.Sprintf("client %d unreachable: %v", t.Client.Id, err))
-		return false
+		return
 	}
-	opts := coord.SessionOptions{
-		// The visitor's key is its node, so that devices sharing a vkey do
-		// not share the coordinator's per-key limits.
-		ClientKeys:     [2]string{"client:" + strconv.Itoa(id) + "/" + uuid, "client:" + strconv.Itoa(t.Client.Id)},
-		InitiatorProbe: svc.spec(c, req.ServerIP, p2pDirect(tunnelType)),
-		// Replaced when the provider joins (AttachOptions.Probe).
-		ResponderProbe: svc.specAt(),
-		Labels: map[string]string{
-			"task":     strconv.Itoa(t.Id),
-			"visitor":  strconv.Itoa(id),
-			"provider": strconv.Itoa(t.Client.Id),
-		},
+	l := p2pLabels{invite: inviteID, tunnel: t.Id, visitor: id, server: t.Client.Id}
+	vcSig := acceptP2PSignal(c, svc.tlsCfg, legacy.P2PReply{SessionID: inviteID, Tunnel: t.Id, Peer: t.Client.Id})
+	if vcSig == nil {
+		return
 	}
-	if req.Background {
-		opts.Mode = protocol.ModeBackground
-	}
-	cs, err := svc.co.NewSession(opts)
+	// The visitor's identity is its node, so that devices sharing a vkey do
+	// not share the coordinator's per-key limits. svc.open consumes the signal.
+	visitor := coord.Peer{ID: holepunch.PeerID("client:" + strconv.Itoa(id) + "/" + uuid), Signal: vcSig,
+		Addresses: p2pAddrs(c, req.ServerIP, p2pDirect(tunnelType))}
+	pp, release, err := svc.open(context.Background(), visitor, "client:"+strconv.Itoa(t.Client.Id), req.Background)
 	if err != nil {
-		refuseP2P(c, id, legacy.P2PCodeBusy, "cannot open a session now: "+err.Error())
-		return false
+		svc.report(l, coord.PairResult{}, err)
+		return
 	}
-	p2pLog.Debug("p2p session opened", "session", cs.ID(), "tunnel", t.Id, "client", id, "peer", t.Client.Id, "observers", opts.InitiatorProbe.Observers)
-	attached := make(chan struct{})
-	go func() {
-		defer close(attached)
-		replyAndAttach(c, cs, protocol.RoleInitiator, svc.tlsCfg, nil, legacy.P2PReply{SessionID: cs.ID(), Tunnel: t.Id, Peer: t.Client.Id})
-	}()
-	defer func() { <-attached }()
-
-	joined, ok := waitJoin(svc, cs, inv)
+	defer release()
+	joined, state := waitJoin(svc, pp, inv)
 	switch {
-	case !ok:
-		// The abort reaches an attached visitor as the session's answer; it
-		// is a no-op when the session has ended already.
-		<-attached
-		cs.Abort(protocol.ReasonPeerOffline, fmt.Sprintf("client %d did not answer the invitation", t.Client.Id))
+	case state == joinPairEnded:
+		// the visitor left or the pair failed: the library tells which
+		res, err := pp.Result()
+		svc.report(l, res, err)
+		return
+	case state == joinTimedOut:
+		svc.abort(pp, l, protocol.ReasonPeerOffline, fmt.Sprintf("client %d did not answer the invitation", t.Client.Id))
+		return
 	case joined.decline != "":
 		// A provider without P2P offers no direct transport: the visitor
 		// backs off as from a configuration problem.
-		<-attached
-		cs.Abort(protocol.ReasonTransportMismatch, fmt.Sprintf("client %d declined: %s", t.Client.Id, joined.decline))
-	default:
-		probe := svc.spec(joined.c, joined.serverIP, joined.trusted)
-		p2pLog.Debug("p2p peer joined", "session", cs.ID(), "peer", t.Client.Id, "observers", probe.Observers)
-		replyAndAttach(joined.c, cs, protocol.RoleResponder, svc.tlsCfg, probe, legacy.P2PReply{SessionID: cs.ID()})
+		svc.abort(pp, l, protocol.ReasonTransportMismatch, fmt.Sprintf("client %d declined: %s", t.Client.Id, joined.decline))
+		return
 	}
-	return true
+	p2pLog.Debug("p2p peer joined", "invite", inviteID, "tunnel", t.Id, "client", id, "peer", t.Client.Id)
+	// PendingPair.Join consumes the fresh signal, including when the pair has ended.
+	//goland:noinspection GoResourceLeak
+	pcSig := acceptP2PSignal(joined.c, svc.tlsCfg, legacy.P2PReply{SessionID: inviteID})
+	if pcSig == nil {
+		svc.abort(pp, l, protocol.ReasonPeerOffline, fmt.Sprintf("client %d gone while joining", t.Client.Id))
+		return
+	}
+	res, err := pp.Join(pcSig, coord.JoinOptions{Addresses: p2pAddrs(joined.c, joined.serverIP, joined.trusted)})
+	svc.report(l, res, err)
 }
 
+// joinState is what waitJoin saw.
+type joinState int
+
+const (
+	joinArrived joinState = iota
+	joinTimedOut
+	joinPairEnded
+)
+
 // waitJoin waits up to p2pJoinTimeout for the provider's join, while the
-// session lasts.
-func waitJoin(svc *p2pService, cs *coord.Session, inv *p2pInvite) (p2pJoined, bool) {
+// pair is open and the service runs.
+func waitJoin(svc *p2pService, pp *coord.PendingPair, inv *p2pInvite) (p2pJoined, joinState) {
 	timer := time.NewTimer(p2pJoinTimeout)
 	defer timer.Stop()
 	select {
 	case j := <-inv.join:
-		return j, true
-	case <-cs.Done():
+		return j, joinArrived
+	case <-pp.Done():
+		return p2pJoined{}, joinPairEnded
 	case <-timer.C:
 	case <-svc.ctx.Done():
 	}
-	return p2pJoined{}, false
+	return p2pJoined{}, joinTimedOut
 }
 
 // handleP2PJoin serves a WorkP2PSession stream: the provider answers an
@@ -580,35 +561,25 @@ func refuseP2P(c *conn.Conn, id int, code, msg string) {
 	_ = c.Close()
 }
 
-// replyAndAttach accepts a control stream and hands it, turned into TLS, to
-// the session, which completes the TLS server handshake and owns the stream
-// from then on; probe, when set, replaces the role's ProbeSpec. A failure
-// closes the stream and aborts the session, which cannot finish without
-// this side.
-func replyAndAttach(c *conn.Conn, cs *coord.Session, role protocol.Role, cfg *tls.Config, probe *protocol.ProbeSpec, reply legacy.P2PReply) {
+// acceptP2PSignal answers a control stream with reply and completes the TLS
+// server handshake. It closes the stream on failure; the returned signal owns
+// the stream on success.
+func acceptP2PSignal(c *conn.Conn, cfg *tls.Config, reply legacy.P2PReply) holepunch.Signal {
 	ip, port := srcIPPort(c.RemoteAddr())
-	select {
-	case <-cs.Done():
-		p2pLog.Debug("p2p session ended before attach", "session", cs.ID(), "role", role, "src_ip", ip, "src_port", port)
-		_ = legacy.WriteP2P(c, legacy.P2PReply{Code: legacy.P2PCodeOffline, Message: "the P2P session has ended"})
-		_ = c.Close()
-		return
-	default:
-	}
 	_ = c.SetDeadline(time.Now().Add(p2pHandshakeTimeout))
 	if err := legacy.WriteP2P(c, reply); err != nil {
-		p2pLog.Debug("p2p peer gone", "session", cs.ID(), "role", role, "src_ip", ip, "src_port", port, "err", err)
+		p2pLog.Debug("p2p reply failed", "src_ip", ip, "src_port", port, "err", err)
 		_ = c.Close()
-		cs.Abort(protocol.ReasonPeerOffline, "gone_"+string(role))
-		return
+		return nil
+	}
+	// A failed handshake closes tc below; otherwise StreamSignal takes ownership.
+	//goland:noinspection GoResourceLeak
+	tc := tls.Server(c, cfg)
+	if err := tc.Handshake(); err != nil {
+		p2pLog.Debug("p2p tls handshake failed", "src_ip", ip, "src_port", port, "err", err)
+		_ = tc.Close()
+		return nil
 	}
 	_ = c.SetDeadline(time.Time{})
-	// Every failure closes tc; on success the session owns it.
-	//noinspection GoResourceLeak
-	tc := tls.Server(c, cfg)
-	if err := cs.Attach(role, tc, coord.AttachOptions{Probe: probe}); err != nil {
-		p2pLog.Debug("p2p attach failed", "session", cs.ID(), "role", role, "src_ip", ip, "src_port", port, "err", err)
-		_ = tc.Close()
-		cs.Abort(protocol.ReasonControlInterrupted, "attach_"+string(role))
-	}
+	return holepunch.StreamSignal(tc)
 }

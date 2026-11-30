@@ -128,9 +128,6 @@ loop:
 			}
 
 			h.Client = client
-			if h.Location == "" {
-				h.Location = "/"
-			}
 
 			if caps.NodeID {
 				join(client.Id)
@@ -316,6 +313,15 @@ func (s *Bridge) publishHost(h *model.Host, client *model.Client, uuid string, c
 	s.routeMu.Lock()
 	defer s.routeMu.Unlock()
 	s.cancelClose(client.Id)
+	if h.Subtree || len(h.SubtreeExclude) > 0 {
+		return nil, errors.New("an npc configuration cannot declare a subtree entry")
+	}
+	if !caps.PathTemplate {
+		h.PathTemplate = model.LegacyPathTemplate(h.Location, h.PathTemplate)
+	}
+	if err := model.NormalizeHostRoute(h); err != nil {
+		return nil, err
+	}
 	hh, ok := s.store.ClientHost(client, h)
 	if !ok {
 		if s.store.IsHostExist(h) {
@@ -372,6 +378,9 @@ func (s *Bridge) publishTask(tl *model.Tunnel, client *model.Client, uuid string
 		}
 		if err := s.store.NewTask(tl); err != nil {
 			return nil, false, err
+		}
+		if tl.OpenProxy(client, s.store.GetGlobal()) {
+			log.Warn("open proxy: no authentication and no source whitelist", "client", client.Id, "port", tl.Port, "mode", tl.Mode)
 		}
 		return tl, true, nil
 	}

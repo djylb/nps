@@ -340,7 +340,7 @@ func richTask() *model.Tunnel {
 func richHost() *model.Host {
 	h := &model.Host{
 		Id: 3, Host: "h.example.com", HeaderChange: "hc", RespHeaderChange: "rhc", HostChange: "hc2",
-		Location: "/", PathRewrite: "/p", Remark: "rm", Scheme: "all", RedirectURL: "ru", HttpsJustProxy: true,
+		Location: "/", PathTemplate: "/p", Remark: "rm", Scheme: "all", RedirectURL: "ru", HttpsJustProxy: true,
 		TlsOffload: true, AutoSSL: true, CertType: "file", CertHash: "ch", CertFile: "cf", KeyFile: "kf",
 		NoStore: true, IsClose: true, AutoHttps: true, AutoCORS: true, CompatMode: true, Flow: richFlow(),
 		MaxConn: 2, NowConn: 1, Client: richClient(), TargetIsHttps: true,

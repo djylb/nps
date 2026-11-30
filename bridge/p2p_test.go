@@ -13,6 +13,8 @@ import (
 
 	"github.com/djylb/nps/lib/model"
 
+	"github.com/djylb/holepunch"
+	"github.com/djylb/holepunch/coord"
 	"github.com/djylb/nps/bridge/legacy"
 	"github.com/djylb/nps/lib/conn"
 	"github.com/djylb/nps/lib/crypt"
@@ -93,7 +95,8 @@ func TestP2PVisitorRefusedForDisabledTask(t *testing.T) {
 	if reply.Code != legacy.P2PCodeRefused || !strings.Contains(reply.Message, "grant") {
 		t.Fatalf("reply = %+v, want a refusal of the unknown grant", reply)
 	}
-	if n := b.p2p.Load().co.Stats().SessionsTotal; n != 0 {
+	if svc := b.p2p.Load(); svc.succeeded.Load()+svc.failed.Load() != 0 {
+		n := svc.succeeded.Load() + svc.failed.Load()
 		t.Fatalf("%d sessions created for a disabled task", n)
 	}
 }
@@ -124,7 +127,8 @@ func TestP2PVisitorRefusedWithoutDirectAccess(t *testing.T) {
 	if reply.Code != legacy.P2PCodeRefused || !strings.Contains(reply.Message, "relay only") {
 		t.Fatalf("reply = %+v, want a refusal", reply)
 	}
-	if n := b.p2p.Load().co.Stats().SessionsTotal; n != 0 {
+	if svc := b.p2p.Load(); svc.succeeded.Load()+svc.failed.Load() != 0 {
+		n := svc.succeeded.Load() + svc.failed.Load()
 		t.Fatalf("%d sessions created", n)
 	}
 }
@@ -135,7 +139,8 @@ func TestP2PVisitorWithOldNpcIsClosed(t *testing.T) {
 	if _, err := visitorRequest(t, b, "0.34.10", legacy.P2PRequest{}); err == nil {
 		t.Fatal("old npc got a reply")
 	}
-	if n := b.p2p.Load().co.Stats().SessionsTotal; n != 0 {
+	if svc := b.p2p.Load(); svc.succeeded.Load()+svc.failed.Load() != 0 {
+		n := svc.succeeded.Load() + svc.failed.Load()
 		t.Fatalf("%d sessions created for an old npc", n)
 	}
 }
@@ -197,5 +202,36 @@ func TestP2PJoinClaim(t *testing.T) {
 	drop()
 	if err := svc.claim(id, 2, token, joined); !errors.Is(err, errP2PUnknownInvite) {
 		t.Fatalf("join after the invitation ended = %v", err)
+	}
+}
+
+// A visitor that leaves while its provider is invited ends the wait at once,
+// not at the join timeout.
+func TestP2PWaitJoinSeesVisitorLeave(t *testing.T) {
+	svc := newTestP2PBridge(t, file.New(t.TempDir())).p2p.Load()
+	_, _, inv, drop, err := svc.invite(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer drop()
+	visitor, peer := net.Pipe()
+	pp, release, err := svc.open(t.Context(), coord.Peer{ID: holepunch.PeerID("client:1/a"), Signal: holepunch.StreamSignal(visitor)}, "client:2", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	_ = peer.Close()
+	start := time.Now()
+	if _, state := waitJoin(svc, pp, inv); state != joinPairEnded {
+		t.Fatalf("wait = %v, want the pair ended", state)
+	}
+	if d := time.Since(start); d >= p2pJoinTimeout {
+		t.Fatalf("the visitor's leave was seen after %v", d)
+	}
+	// the library names the outcome and the session for the log
+	res, err := pp.Result()
+	var he *holepunch.Error
+	if !errors.As(err, &he) || he.Reason == "" || res.SessionID == "" {
+		t.Fatalf("result after the leave: %+v, %v", res, err)
 	}
 }

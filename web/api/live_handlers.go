@@ -25,7 +25,7 @@ func (a *App) LiveStatus(c Context) {
 		c.RespondJSON(http.StatusForbidden, map[string]string{"error": "forbidden"})
 		return
 	}
-	allowed := map[string]bool{"Speed": true, "UploadRate": true, "DownloadRate": true, "Flow.InletFlow": true, "Flow.ExportFlow": true, "Flow.DirectIn": kind == "tunnel", "Flow.DirectOut": kind == "tunnel", "TotalFlow": true, "ActualFlow": true, "FlowRemain": true, "NowConn": true, "Client.IsConnect": kind != "client", "IsConnect": kind == "client", "Status": kind != "host", "RunStatus": kind == "tunnel", "IsClose": kind == "host", "ConnectionHistory": kind == "client", "Link.Pipes": kind == "client", "Link.PipeList": kind == "client", "LastOnlineTime": kind == "client"}
+	allowed := map[string]bool{"Speed": true, "UploadRate": true, "DownloadRate": true, "Flow.InletFlow": true, "Flow.ExportFlow": true, "Flow.DirectIn": kind == "tunnel", "Flow.DirectOut": kind == "tunnel", "TotalFlow": true, "ActualFlow": true, "FlowRemain": true, "NowConn": true, "Client.IsConnect": kind != "client", "IsConnect": kind == "client", "Status": kind != "host", "RunStatus": kind == "tunnel", "IsClose": kind == "host", "ConnectionHistory": kind == "client", "Link.Pipes": kind == "client", "Link.PipeList": kind == "client", "Link.InjectRejects": kind == "client", "LastOnlineTime": kind == "client", "Version": kind == "client", "CanUpdate": kind == "client", "Mode": kind == "client", "Addr": kind == "client", "LocalAddr": kind == "client"}
 	type item struct {
 		ID     int      `json:"id"`
 		Fields []string `json:"fields"`
@@ -121,6 +121,7 @@ func (a *App) LiveStatus(c Context) {
 		flowRead := false
 		var link *model.ClientLink
 		linkRead := false
+		stateRead := false
 		for _, f := range it.Fields {
 			switch f {
 			case "Speed", "UploadRate", "DownloadRate":
@@ -167,22 +168,46 @@ func (a *App) LiveStatus(c Context) {
 				row[f] = rt.TunnelRunning(id)
 			case "IsConnect", "Client.IsConnect":
 				row[f] = rt.ClientConnected(client.Id)
+			case "Version", "CanUpdate", "Mode", "Addr", "LocalAddr":
+				// what the bridge knows now, as the client list shows it
+				if !stateRead {
+					rt.RefreshClientState(client)
+					stateRead = true
+				}
+				switch f {
+				case "Version":
+					row[f] = client.Version
+				case "CanUpdate":
+					row[f] = client.CanUpdate
+				case "Mode":
+					row[f] = client.Mode
+				case "Addr":
+					row[f] = client.Addr
+				default:
+					row[f] = client.LocalAddr
+				}
 			case "LastOnlineTime":
 				row[f] = client.LastSeenTime()
 			case "ConnectionHistory":
 				row[f] = history
-			case "Link.Pipes", "Link.PipeList":
+			case "Link.Pipes", "Link.PipeList", "Link.InjectRejects":
 				if !linkRead {
 					link, linkRead = rt.ClientLink(client.Id), true
 				}
-				if f == "Link.Pipes" {
+				switch {
+				case f == "Link.Pipes":
 					row[f] = ""
 					if link != nil {
 						row[f] = link.Pipes
 					}
-				} else if link != nil {
+				case f == "Link.InjectRejects":
+					row[f] = uint64(0)
+					if link != nil {
+						row[f] = link.InjectRejects
+					}
+				case link != nil:
 					row[f] = link.PipeList
-				} else {
+				default:
 					row[f] = []model.PipeStat{}
 				}
 			}

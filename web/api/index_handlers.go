@@ -7,6 +7,7 @@ import (
 	"html"
 	"time"
 
+	"github.com/djylb/nps/lib/file"
 	"github.com/djylb/nps/lib/model"
 
 	"github.com/djylb/nps/lib/servercfg"
@@ -122,7 +123,7 @@ func (a *App) AddTunnel(c Context) {
 		c.RespondJSON(200, StatusMessageIDResponse{Status: 1, Msg: "add success", ID: results[0].ID, Count: len(results)})
 		return
 	}
-	ajaxWithID(c, "add success", 1, results[0].ID)
+	c.RespondJSON(200, StatusMessageIDResponse{Status: 1, Msg: "add success", ID: results[0].ID, Warn: openProxyWarning(results[0])})
 }
 
 func (a *App) GetOneTunnel(c Context) {
@@ -135,7 +136,7 @@ func (a *App) GetOneTunnel(c Context) {
 }
 
 func (a *App) EditTunnel(c Context) {
-	_, err := a.Services.Index.EditTunnel(tunnelInput(c, a.currentConfig()))
+	res, err := a.Services.Index.EditTunnel(tunnelInput(c, a.currentConfig()))
 	if err != nil {
 		switch {
 		case errors.Is(err, webservice.ErrTunnelNotFound):
@@ -152,7 +153,15 @@ func (a *App) EditTunnel(c Context) {
 		return
 	}
 
-	ajax(c, "modified success", 1)
+	c.RespondJSON(200, StatusMessageResponse{Status: 1, Msg: "modified success", Warn: openProxyWarning(res)})
+}
+
+// openProxyWarning is the reply key of the warning for a saved open proxy.
+func openProxyWarning(m webservice.TunnelMutation) string {
+	if m.OpenProxy {
+		return "open proxy, anyone can use it"
+	}
+	return ""
 }
 
 func (a *App) StopTunnel(c Context) {
@@ -201,7 +210,7 @@ func (a *App) HostList(c Context) {
 		Sort:     requestEscapedString(c, "sort"),
 		Order:    requestEscapedString(c, "order"),
 	})
-	respondTable(c, hostRateRows(rows), count)
+	respondTable(c, a.withRouteViews(hostRateRows(rows)), count)
 }
 
 func (a *App) GetHost(c Context) {
@@ -209,7 +218,7 @@ func (a *App) GetHost(c Context) {
 	if host, err := a.Services.Index.GetHost(id); err != nil {
 		respondCode(c, 0)
 	} else {
-		respondCodeData(c, 1, hostRateRows([]*model.Host{host})[0])
+		respondCodeData(c, 1, a.withRouteViews(hostRateRows([]*model.Host{host}))[0])
 	}
 }
 
@@ -283,16 +292,16 @@ func (a *App) AddHost(c Context) {
 		case errors.Is(err, webservice.ErrTunnelLimitExceeded):
 			ajax(c, "The number of tunnels exceeds the limit", 0)
 		default:
-			ajax(c, "add fail"+err.Error(), 0)
+			ajax(c, "add fail: "+err.Error(), 0)
 		}
 		return
 	}
 
-	ajaxWithID(c, "add success", 1, result.ID)
+	c.RespondJSON(200, StatusMessageIDResponse{Status: 1, Msg: "add success", ID: result.ID, Warn: a.routeWarning(result.ID)})
 }
 
 func (a *App) EditHost(c Context) {
-	_, err := a.Services.Index.EditHost(hostInput(c, a.currentConfig()))
+	result, err := a.Services.Index.EditHost(hostInput(c, a.currentConfig()))
 	if err != nil {
 		switch {
 		case errors.Is(err, webservice.ErrHostNotFound):
@@ -309,7 +318,7 @@ func (a *App) EditHost(c Context) {
 		return
 	}
 
-	ajax(c, "modified success", 1)
+	c.RespondJSON(200, StatusMessageResponse{Status: 1, Msg: "modified success", Warn: a.routeWarning(result.ID)})
 }
 
 func tunnelInput(c Context, cfg *servercfg.Snapshot) webservice.TunnelInput {
@@ -380,6 +389,7 @@ type tunnelRateRow struct {
 
 type hostRateRow struct {
 	*model.Host
+	*file.RouteView
 	NowConn      int32
 	UploadRate   int64
 	DownloadRate int64

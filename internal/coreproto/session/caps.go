@@ -12,10 +12,6 @@ var (
 	clientCaps = []uint64{wire.CapLink, wire.CapHealth, wire.CapShaping}
 )
 
-// compressAlgs is what Hello lists as decompressible (§7.2: must include
-// flate).
-var compressAlgs = []uint64{wire.CompressFlate, wire.CompressZstd, wire.CompressSnappy}
-
 func serverHello() []byte {
 	return wire.AppendHello(nil, &wire.Hello{Caps: serverCaps, CompressAlgs: compressAlgs})
 }

@@ -75,3 +75,38 @@ func TestConnectionHistoryConfiguredLimit(t *testing.T) {
 		t.Fatal("disabled history retained records")
 	}
 }
+
+func TestLastSeenOnlyMovesForward(t *testing.T) {
+	c := &Client{Id: 1}
+	at := time.Date(2026, 10, 20, 1, 2, 3, 0, time.Local)
+	c.MarkSeen(at)
+	c.MarkSeen(at.Add(-time.Hour)) // clock set back
+	if got := c.LastSeenTime(); got != "2026-10-20 01:02:03" {
+		t.Fatalf("went backward: %q", got)
+	}
+	c.KeepSeen("2026-10-19 00:00:00") // an older file or copy
+	c.KeepSeen("garbage")
+	c.KeepSeen("")
+	if got := c.LastSeenTime(); got != "2026-10-20 01:02:03" {
+		t.Fatalf("older value replaced it: %q", got)
+	}
+	c.KeepSeen("2026-10-21 00:00:00")
+	if got := c.LastSeenTime(); got != "2026-10-21 00:00:00" {
+		t.Fatalf("later value ignored: %q", got)
+	}
+	fresh := &Client{Id: 2, LastOnlineTime: "not a time"}
+	fresh.MarkSeen(at)
+	if fresh.LastSeenTime() != "2026-10-20 01:02:03" {
+		t.Fatal("unparsable value kept over a time")
+	}
+}
+
+func TestRecordConnectionMarksSeen(t *testing.T) {
+	c := &Client{Id: 1, ConnectionHistory: new(ConnectionHistory)}
+	at := time.Date(2026, 10, 20, 1, 2, 3, 0, time.Local)
+	c.RecordConnection(true, at)
+	c.RecordConnection(false, at.Add(time.Minute))
+	if got := c.LastSeenTime(); got != "2026-10-20 01:03:03" {
+		t.Fatalf("last seen = %q", got)
+	}
+}

@@ -193,6 +193,7 @@
 | --- | --- | --- | --- |
 | `ntp_server` | 空 | 时间同步的 NTP 服务器地址，空为不同步 | 立即 |
 | `ntp_interval` | `5` | 分钟。时间同步的最短间隔 | 立即 |
+| `update_mirrors` | 空 | 更新的后备下载源，逗号分隔的基础地址，写法见[更新下载源](/reference/nps-cli.md?id=更新下载源) | 立即 |
 | `client_history_limit` | `5` | 客户端详情里保留的上线、离线记录组数，`0` 关闭，负数当 `5` | 立即 |
 | `geoip_path` | `conf/geoip.dat` | IP 归属地数据文件，访问控制名单里按国家写规则时用。可用 `nps update-geo` 更新 | 重启 |
 | `geosite_path` | `conf/geosite.dat` | 域名分类数据文件，同上 | 重启 |

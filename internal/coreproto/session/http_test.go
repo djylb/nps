@@ -3,11 +3,13 @@ package session
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -178,4 +180,155 @@ func TestHTTPCarrierMultiRetiresFirst(t *testing.T) {
 		p := cs.zc.Pipes()
 		return len(p) == 1 && p[0] != first
 	})
+}
+
+// joinCutProxy forwards to target; while cutting, it ends every new
+// connection once the client sent its first bytes, before any response:
+// a streaming carrier cut under its join.
+type joinCutProxy struct {
+	ln      net.Listener
+	target  string
+	open    []net.Conn
+	wg      sync.WaitGroup
+	mu      sync.Mutex
+	conns   atomic.Int32
+	cutting atomic.Bool
+}
+
+func newJoinCutProxy(t *testing.T, target string) *joinCutProxy {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &joinCutProxy{ln: ln, target: target}
+	p.wg.Go(func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			p.conns.Add(1)
+			p.wg.Go(func() { p.serve(c) })
+		}
+	})
+	t.Cleanup(func() { _ = ln.Close(); p.cutAll(); p.wg.Wait() })
+	return p
+}
+
+func (p *joinCutProxy) serve(c net.Conn) {
+	if p.cutting.Load() {
+		_, _ = c.Read(make([]byte, 1))
+		_ = c.Close()
+		return
+	}
+	up, err := net.Dial("tcp", p.target)
+	if err != nil {
+		_ = c.Close()
+		return
+	}
+	p.mu.Lock()
+	p.open = append(p.open, c, up)
+	p.mu.Unlock()
+	for _, pair := range [][2]net.Conn{{c, up}, {up, c}} {
+		p.wg.Go(func() {
+			_, _ = io.Copy(pair[0], pair[1])
+			_ = pair[0].Close()
+			_ = pair[1].Close()
+		})
+	}
+}
+
+func (p *joinCutProxy) cutAll() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, c := range p.open {
+		_ = c.Close()
+	}
+	p.open = nil
+}
+
+// A streaming carrier cut under its join counts as the carrier's failure
+// (zmux v1.6.3): the repair goes on at its cadence instead of parking, and
+// the session resumes once the path carries joins again.
+func TestHTTPJoinCutRetries(t *testing.T) {
+	e := startOpts(t, "tcp", Options{ResumeTimeout: 30 * time.Second}, rec(1, "key", true))
+	srv := e.httpServer(t, false)
+	p := newJoinCutProxy(t, srv.Listener.Addr().String())
+	cs := e.dial(e.resumeDialer("http://"+p.ln.Addr().String()+"/x?kinds=streaming", 30*time.Second, ""))
+	s := e.waitOnline()
+	p.cutting.Store(true)
+	p.cutAll()
+	suspendedSoon(t, s)
+	before := p.conns.Load()
+	time.Sleep(4 * time.Second)
+	tries := p.conns.Load() - before
+	if tries < 2 || tries > 20 {
+		t.Fatalf("%d joins in 4 s while cut", tries)
+	}
+	p.cutting.Store(false)
+	// the next repair comes at the session's recovery cadence, at most a
+	// minute
+	waitLong(t, "resume", 75*time.Second, func() bool { return !s.Suspended() })
+	e.noOffline()
+	select {
+	case <-cs.Done():
+		t.Fatalf("npc session ended: %v", cs.Err())
+	default:
+	}
+}
+
+// idleClosedConn is a connection whose response read fails the way net/http
+// reports a connection the server closed while idle: an error no carrier
+// attribution covers.
+type idleClosedConn struct{ net.Conn }
+
+func (c idleClosedConn) Read([]byte) (int, error) {
+	_ = c.Close()
+	return 0, errors.New("http: server closed idle connection")
+}
+
+// A join that fails with an unattributed HTTP client error, such as the
+// server closing an idle connection, still gets the session recovered: the
+// controller schedules the next attempt whatever the failure's attribution.
+func TestHTTPJoinUnattributedErrorRecovers(t *testing.T) {
+	e := startOpts(t, "tcp", Options{ResumeTimeout: 30 * time.Second}, rec(1, "key", true))
+	srv := e.httpServer(t, false)
+	p := newCutProxy(t, srv.Listener.Addr().String())
+	var failing atomic.Int32
+	var joins atomic.Int32
+	c, err := connprofile.Parse("http://"+p.addr()+"/x?kinds=streaming", "tcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := NewDialer(DialConfig{Candidates: c, VKey: "key", Agent: "t", Timeout: 2 * time.Second, ResumeTimeout: 30 * time.Second,
+		Exit: plainExit{}, Key: newKey(t),
+		Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			nc, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+			if err != nil || failing.Load() == 0 {
+				return nc, err
+			}
+			joins.Add(1)
+			if failing.Add(-1) < 0 {
+				failing.Store(0)
+				return nc, nil
+			}
+			return idleClosedConn{nc}, nil
+		}})
+	cs := e.dial(d)
+	s := e.waitOnline()
+	failing.Store(2)
+	p.down()
+	suspendedSoon(t, s)
+	p.block(false)
+	waitLong(t, "resume", 75*time.Second, func() bool { return !s.Suspended() && sumPipes(s) == 1 })
+	if n := joins.Load(); n < 2 {
+		t.Fatalf("%d failing joins, want the 2 injected", n)
+	}
+	e.noOffline()
+	select {
+	case <-cs.Done():
+		t.Fatalf("npc session ended: %v", cs.Err())
+	default:
+	}
 }

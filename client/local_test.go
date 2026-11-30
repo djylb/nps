@@ -115,7 +115,7 @@ func TestMixedServesHTTPAndSocks5(t *testing.T) {
 	}
 }
 
-func TestP2PLocalAddr(t *testing.T) {
+func TestP2PLocalAddrs(t *testing.T) {
 	for in, want := range map[string]string{
 		"":                "invalid IP",
 		"0.0.0.0":         "invalid IP",
@@ -124,8 +124,12 @@ func TestP2PLocalAddr(t *testing.T) {
 		" 192.168.1.10 ":  "192.168.1.10",
 		"::ffff:10.0.0.1": "10.0.0.1",
 	} {
-		if got := p2pLocalAddr(in).String(); got != want {
-			t.Fatalf("p2pLocalAddr(%q) = %s, want %s", in, got, want)
+		got := "invalid IP"
+		if a := p2pLocalAddrs(in); len(a) == 1 {
+			got = a[0].String()
+		}
+		if got != want {
+			t.Fatalf("p2pLocalAddrs(%q) = %s, want %s", in, got, want)
 		}
 	}
 }
@@ -176,6 +180,45 @@ func (v compressVisitor) OpenLink(_ context.Context, r coreapi.LinkRequest) (net
 
 func (compressVisitor) Close() error { return nil }
 
+func mixedProxy(t *testing.T, accounts map[string]string) string {
+	t.Helper()
+	return typedProxy(t, config.LocalMixed, accounts)
+}
+
+func typedProxy(t *testing.T, typ string, accounts map[string]string) string {
+	t.Helper()
+	// A free port is only free until it is bound: another process may take
+	// it in between, so a port found in use is replaced by another.
+	for range 16 {
+		mgr := NewSecretManager(t.Context(), func() {}, config.NewCommonConfig())
+		mgr.coreVisitor = func(_, _ string, _ bool) coreapi.Visitor {
+			return stubVisitor(func(_ string, c net.Conn) {
+				req, err := http.ReadRequest(bufio.NewReader(c))
+				if err != nil {
+					return
+				}
+				_ = req.Body.Close()
+				_, _ = io.WriteString(c, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+			})
+		}
+		port := freePort(t)
+		err := mgr.StartLocalServer(&config.LocalServer{Type: typ, Ip: "127.0.0.1", Port: port, Auth: accounts})
+		if err == nil {
+			t.Cleanup(mgr.Close)
+			return net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+		}
+		mgr.Close()
+		// the error says "in use" differently per system: bind it to check
+		if l, lerr := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port))); lerr == nil {
+			_ = l.Close()
+			t.Fatal(err)
+		}
+	}
+	t.Fatal("no free port stayed free")
+	return ""
+}
+
+// freePort is a port free when it is asked for; see typedProxy.
 func freePort(t *testing.T) int {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -184,32 +227,6 @@ func freePort(t *testing.T) int {
 	}
 	defer func() { _ = l.Close() }()
 	return l.Addr().(*net.TCPAddr).Port
-}
-
-func mixedProxy(t *testing.T, accounts map[string]string) string {
-	t.Helper()
-	return typedProxy(t, config.LocalMixed, accounts)
-}
-
-func typedProxy(t *testing.T, typ string, accounts map[string]string) string {
-	t.Helper()
-	mgr := NewSecretManager(t.Context(), func() {}, config.NewCommonConfig())
-	t.Cleanup(mgr.Close)
-	mgr.coreVisitor = func(_, _ string, _ bool) coreapi.Visitor {
-		return stubVisitor(func(_ string, c net.Conn) {
-			req, err := http.ReadRequest(bufio.NewReader(c))
-			if err != nil {
-				return
-			}
-			_ = req.Body.Close()
-			_, _ = io.WriteString(c, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-		})
-	}
-	port := freePort(t)
-	if err := mgr.StartLocalServer(&config.LocalServer{Type: typ, Ip: "127.0.0.1", Port: port, Auth: accounts}); err != nil {
-		t.Fatal(err)
-	}
-	return net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 }
 
 // socks5Connect does a SOCKS5 handshake and reports whether it was accepted.

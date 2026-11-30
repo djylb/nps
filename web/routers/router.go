@@ -38,11 +38,12 @@ func Init(db *file.DbUtils, identity *crypt.Identity, runtime webservice.Runtime
 	engine.RedirectFixedPath = false
 	engine.HandleMethodNotAllowed = false
 	engine.Use(gin.RecoveryWithWriter(slogx.StdLogger(slogx.Module("web"), slog.LevelError).Writer()))
+	engine.Use(versionHeaderMiddleware())
 	engine.Use(globalFirewallMiddleware(state))
 	engine.NoRoute(unknownRouteHandler(cfg.Web.CloseOnNotFound))
 	engine.NoMethod(unknownRouteHandler(cfg.Web.CloseOnNotFound))
 
-	engine.Static(joinBase(cfg.Web.BaseURL, "/static"), filepath.Join(runenv.GetRunPath(), "web", "static"))
+	engine.Group("", staticCacheMiddleware()).Static(joinBase(cfg.Web.BaseURL, "/static"), filepath.Join(runenv.GetRunPath(), "web", "static"))
 
 	basePath := strings.TrimRight(strings.TrimSpace(cfg.Web.BaseURL), "/")
 	group := engine.Group(basePath)

@@ -97,6 +97,16 @@ func (s DefaultConfigTransferService) Import(input ImportConfigInput) (ImportRes
 	if err := json.Unmarshal(input.Data, &bundle); err != nil {
 		return ImportResult{}, fmt.Errorf("the file is not a configuration export: %w", err)
 	}
+	var raw struct {
+		Hosts []json.RawMessage `json:"hosts"`
+	}
+	if err := json.Unmarshal(input.Data, &raw); err == nil && len(raw.Hosts) == len(bundle.Hosts) {
+		for i, h := range bundle.Hosts {
+			if h != nil {
+				_ = model.MigrateHost(raw.Hosts[i], h)
+			}
+		}
+	}
 	if bundle.Version != configBundleVersion {
 		return ImportResult{}, fmt.Errorf("unsupported export version %d", bundle.Version)
 	}
@@ -218,6 +228,9 @@ func (s DefaultConfigTransferService) validateBundle(b *ConfigBundle, reserved s
 			return fmt.Errorf("%s: %w", name, err)
 		}
 		h.Scheme = normalizeScheme(h.Scheme)
+		if err := model.NormalizeHostRoute(h); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
 		probe := &model.Host{Host: h.Host, Location: h.Location, Scheme: h.Scheme}
 		if repo.HostExists(probe) {
 			return fmt.Errorf("%s: %w", name, ErrHostExists)

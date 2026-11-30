@@ -90,9 +90,10 @@ func (s *Source) Policy() geomatch.Policy {
 // Dest is the compiled destination access policy of a tunnel. A nil Dest
 // allows every destination.
 type Dest struct {
-	deny, allow *geomatch.Live
-	policy      geomatch.Policy
-	opened      openCheck
+	deny   *geomatch.Live
+	allow  *geomatch.Live
+	opened openCheck
+	policy geomatch.Policy
 }
 
 // newDest is the Dest of the lists that are not nil: a deny hit refuses,

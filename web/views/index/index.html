@@ -140,15 +140,6 @@
             <div class="ibox float-e-margins">
                 <div class="ibox-title">
                     <h5 langtag="word-configurationinformation"></h5>
-                    <div class="ibox-tools">
-                        <a class="collapse-link">
-                            <i class="fa fa-chevron-up"></i>
-                        </a>
-
-                        <a class="close-link">
-                            <i class="fa fa-times"></i>
-                        </a>
-                    </div>
                 </div>
                 <div class="ibox-content no-padding">
                     <ul class="list-group">
@@ -256,14 +247,6 @@
             <div class="ibox float-e-margins">
                 <div class="ibox-title">
                     <h5 langtag="word-systeminformation"></h5>
-                    <div class="ibox-tools">
-                        <a class="collapse-link">
-                            <i class="fa fa-chevron-up"></i>
-                        </a>
-                        <a class="close-link">
-                            <i class="fa fa-times"></i>
-                        </a>
-                    </div>
                 </div>
                 <div class="ibox-content no-padding">
                     <ul class="list-group">
@@ -356,14 +339,6 @@
             <div class="ibox float-e-margins">
                 <div class="ibox-title">
                     <h5 langtag="word-load"></h5>
-                    <div class="ibox-tools">
-                        <a class="collapse-link">
-                            <i class="fa fa-chevron-up"></i>
-                        </a>
-                        <a class="close-link">
-                            <i class="fa fa-times"></i>
-                        </a>
-                    </div>
                 </div>
                 <div class="ibox-content">
                     <div id="load" style="height: 300px"></div>
@@ -374,14 +349,6 @@
             <div class="ibox float-e-margins">
                 <div class="ibox-title">
                     <h5 langtag="word-cpu"></h5>
-                    <div class="ibox-tools">
-                        <a class="collapse-link">
-                            <i class="fa fa-chevron-up"></i>
-                        </a>
-                        <a class="close-link">
-                            <i class="fa fa-times"></i>
-                        </a>
-                    </div>
                 </div>
                 <div class="ibox-content">
                     <div id="cpu" style="height: 300px"></div>
@@ -394,14 +361,6 @@
             <div class="ibox float-e-margins">
                 <div class="ibox-title">
                     <h5 langtag="word-memory"></h5>
-                    <div class="ibox-tools">
-                        <a class="collapse-link">
-                            <i class="fa fa-chevron-up"></i>
-                        </a>
-                        <a class="close-link">
-                            <i class="fa fa-times"></i>
-                        </a>
-                    </div>
                 </div>
                 <div class="ibox-content">
                     <div id="memory" style="height: 300px"></div>
@@ -412,14 +371,6 @@
             <div class="ibox float-e-margins">
                 <div class="ibox-title">
                     <h5 langtag="word-connections_established"></h5>
-                    <div class="ibox-tools">
-                        <a class="collapse-link">
-                            <i class="fa fa-chevron-up"></i>
-                        </a>
-                        <a class="close-link">
-                            <i class="fa fa-times"></i>
-                        </a>
-                    </div>
                 </div>
                 <div class="ibox-content">
                     <div id="connections" style="height: 300px"></div>
@@ -433,14 +384,6 @@
             <div class="ibox float-e-margins">
                 <div class="ibox-title">
                     <h5 langtag="word-bandwidth"></h5>
-                    <div class="ibox-tools">
-                        <a class="collapse-link">
-                            <i class="fa fa-chevron-up"></i>
-                        </a>
-                        <a class="close-link">
-                            <i class="fa fa-times"></i>
-                        </a>
-                    </div>
                 </div>
                 <div class="ibox-content">
                     <div id="bandwidth" style="height: 300px"></div>
@@ -455,14 +398,6 @@
             <div class="ibox float-e-margins">
                 <div class="ibox-title">
                     <h5 langtag="word-trafficstatistics"></h5>
-                    <div class="ibox-tools">
-                        <a class="collapse-link">
-                            <i class="fa fa-chevron-up"></i>
-                        </a>
-                        <a class="close-link">
-                            <i class="fa fa-times"></i>
-                        </a>
-                    </div>
                 </div>
                 <div class="ibox-content">
                     <div id="flow" style="height: 400px;"></div>
@@ -473,14 +408,6 @@
             <div class="ibox float-e-margins">
                 <div class="ibox-title">
                     <h5 langtag="word-type"></h5>
-                    <div class="ibox-tools">
-                        <a class="collapse-link">
-                            <i class="fa fa-chevron-up"></i>
-                        </a>
-                        <a class="close-link">
-                            <i class="fa fa-times"></i>
-                        </a>
-                    </div>
                 </div>
                 <div class="ibox-content">
                     <div id="counts" style="height:400px;"></div>
@@ -496,11 +423,11 @@
 <script>
     // updateServer asks the server to update itself and, when it restarts as
     // the new version, reloads the page once the new version answers.
-    function updateServer(btn) {
+    function updateServer(btn, ok) {
         var $btn = $(btn);
         if ($btn.data('busy')) return;
         var langobj = languages['content']['confirm']['updateserver'];
-        if (!confirm(langobj[languages['current']] || langobj[languages['default']])) return;
+        if (!ok) { npsConfirm(langobj[languages['current']] || langobj[languages['default']], function () { updateServer(btn, true); }); return; }
         var reset = function () {
             $btn.data('busy', false).removeClass('disabled');
             $btn.find('i').attr('class', 'fa fa-arrow-circle-up');

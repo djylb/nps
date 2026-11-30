@@ -2,9 +2,11 @@ package model
 
 import (
 	"fmt"
+	"math"
 	"reflect"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/djylb/nps/lib/textutil"
 )
@@ -16,7 +18,7 @@ import (
 type EntrySetting struct {
 	// Field is the model field, with the fields of pointer fields reached
 	// through dots, as "Target.ProxyProtocol". It is a string, int, int64,
-	// bool or time.Time field.
+	// bool, []string or time.Time field.
 	Field string
 	Form  string // web form and API parameter; "" if the web does not set it
 	Conf  string // npc.conf key; "" if npc.conf does not set it
@@ -88,8 +90,12 @@ var HostSettings = append([]EntrySetting{
 	{Field: "HeaderChange", Form: "header"},
 	{Field: "RespHeaderChange", Form: "resp_header"},
 	{Field: "HostChange", Form: "hostchange", Conf: "host_change"},
-	{Field: "Location", Form: "location", Conf: "location"},
-	{Field: "PathRewrite", Form: "path_rewrite", Conf: "path_rewrite"},
+	{Field: "Location", Form: "location", FormRaw: true, Conf: "location"},
+	{Field: "PathTemplate", Form: "path_rewrite", FormRaw: true, Conf: "path_rewrite"},
+	{Field: "Priority", Form: "priority", Conf: "priority"},
+	// npc declares no subtree entries: no Conf key.
+	{Field: "Subtree", Form: "subtree"},
+	{Field: "SubtreeExclude", Form: "subtree_exclude"},
 	{Field: "RedirectURL", Form: "redirect_url", Conf: "redirect_url"},
 	{Field: "Scheme", Form: "scheme", Conf: "scheme", ConfDefault: "all", Custom: true},
 	{Field: "HttpsJustProxy", Form: "https_just_proxy", Conf: "https_just_proxy"},
@@ -140,6 +146,19 @@ func (s EntrySetting) Set(entry any, raw string) error {
 			n = max(n, 0)
 		}
 		v.SetInt(int64(n))
+	case v.Kind() == reflect.Int32:
+		n := min(max(textutil.GetIntNoErrByStr(raw), math.MinInt32), math.MaxInt32)
+		if s.Min0 {
+			n = max(n, 0)
+		}
+		v.SetInt(int64(n))
+	case v.Kind() == reflect.Slice && v.Type().Elem().Kind() == reflect.String:
+		// one item per line, comma or space
+		items := strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
+		if len(items) == 0 {
+			items = nil
+		}
+		v.Set(reflect.ValueOf(items))
 	case v.Kind() == reflect.Bool:
 		b, err := textutil.ParseBool(raw)
 		v.SetBool(b)

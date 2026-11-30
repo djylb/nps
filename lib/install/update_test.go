@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/djylb/selfupdate"
+	"github.com/djylb/selfupdate/releasesrc"
 )
 
 // releaseServer serves a signed manifest and its archives the way the release
@@ -42,7 +43,7 @@ func newReleaseServer(t *testing.T) *releaseServer {
 		t.Fatal(err)
 	}
 	rs := &releaseServer{t: t, pub: pub, priv: priv, files: map[string][]byte{}}
-	rs.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	rs.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, ok := rs.files[r.URL.Path]
 		if !ok {
 			http.NotFound(w, r)
@@ -92,7 +93,7 @@ func (rs *releaseServer) publish(v, body string, tamper bool) {
 }
 
 func (rs *releaseServer) mirrorPath(v, kind string) string {
-	return "/gh/nps-mirror@v" + v + "/" + runtime.GOOS + "_" + runtime.GOARCH + "_" + kind + ".tar.gz"
+	return "/gh/djylb/nps-mirror@v" + v + "/" + runtime.GOOS + "_" + runtime.GOARCH + "_" + kind + ".tar.gz"
 }
 
 // publishArchive signs a manifest listing release v of bin, whose archive is
@@ -112,7 +113,7 @@ func (rs *releaseServer) publishArchive(bin, v, kind string, archive []byte) {
 			Name: artifactName(bin), OS: runtime.GOOS, Arch: runtime.GOARCH,
 			URL:    githubReleases + "v" + v + "/" + file,
 			SHA256: hex.EncodeToString(sum[:]), Size: int64(len(archive)),
-			Format: selfupdate.FormatTarGzip,
+			Format: selfupdate.FormatTarGzip, Kind: selfupdate.KindArchive,
 		}}}},
 	}
 	signed, err := selfupdate.SignManifest(m, rs.priv)
@@ -120,8 +121,8 @@ func (rs *releaseServer) publishArchive(bin, v, kind string, archive []byte) {
 		rs.t.Fatal(err)
 	}
 	rs.files = map[string][]byte{
-		"/gh/nps@manifest-channel/manifest.json": signed,
-		"/gh/nps-mirror@v" + v + "/" + file:      archive,
+		"/gh/djylb/nps@manifest-channel/manifest.json": signed,
+		"/gh/djylb/nps-mirror@v" + v + "/" + file:      archive,
 	}
 }
 
@@ -135,10 +136,12 @@ func (rs *releaseServer) use(current string, targets ...string) {
 		if err != nil {
 			return nil, err
 		}
-		base := rs.srv.URL
-		u.Sources = []selfupdate.Source{
-			&selfupdate.HTTPSource{URL: base + "/releases/download/channel/manifest.json"},
-			&mirrorSource{selfupdate.HTTPSource{URL: base + "/gh/nps@manifest-channel/manifest.json", Base: base + "/gh/"}},
+		site := updateSite{
+			release: releasesrc.Endpoints{Download: rs.srv.URL, Tag: "channel", Mirrors: []string{}},
+			mirrors: []string{rs.srv.URL + "/gh/djylb/"},
+		}
+		if u.Sources, err = updateSources(rs.srv.Client(), site); err != nil {
+			return nil, err
 		}
 		u.Trust = selfupdate.Trust{Keys: []selfupdate.TrustedKey{{Public: rs.pub}}}
 		u.Current = current

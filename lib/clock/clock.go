@@ -9,6 +9,7 @@ import (
 
 	"github.com/beevik/ntp"
 	"github.com/djylb/slogx"
+	"github.com/djylb/timeshim"
 )
 
 var log = slogx.Module("clock")
@@ -51,6 +52,15 @@ func Now() time.Time {
 	defer timeMutex.RUnlock()
 	return time.Now().Add(timeOffset)
 }
+
+// Corrected is Now as a timeshim.Clock, for libraries that take one. Its
+// timers run on durations, which the offset does not change.
+var Corrected timeshim.Clock = corrected{}
+
+type corrected struct{}
+
+func (corrected) Now() time.Time                                     { return Now() }
+func (corrected) AfterFunc(d time.Duration, f func()) timeshim.Timer { return time.AfterFunc(d, f) }
 
 func Sync() {
 	timeMutex.RLock()

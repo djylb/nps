@@ -2,7 +2,7 @@ package client
 
 import (
 	"context"
-	"crypto/tls"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -13,7 +13,6 @@ import (
 	"github.com/djylb/holepunch"
 	"github.com/djylb/holepunch/portmapper"
 	"github.com/djylb/holepunch/protocol"
-	"github.com/djylb/holepunch/quicpath"
 	"github.com/djylb/nps/internal/coreproto/coreapi"
 	"github.com/djylb/nps/lib/acl"
 	"github.com/djylb/nps/lib/conn"
@@ -163,55 +162,69 @@ type policyUDP5 interface {
 	ServeUDP5Policy(ctx context.Context, c net.Conn, allow conn.UDP5Policy)
 }
 
-// corePuncher makes direct paths with holepunch and QUIC.
+// corePuncher makes direct paths with holepunch and pinned QUIC on the
+// punched socket.
 type corePuncher struct {
-	localIP string
-	mapper  *portmapper.Mapper
-	quic    func(*quic.Config) *quic.Config
+	network holepunch.Network
+	sockets holepunch.SocketOptions
+	quic    *quic.Config
+	alpn    string
 }
 
 // NewCorePuncher returns the puncher of localIP; quicConfig completes the QUIC
-// configuration of a direct path.
-func NewCorePuncher(localIP string, quicConfig func(*quic.Config) *quic.Config) coreapi.Puncher {
-	return &corePuncher{localIP: localIP, quic: quicConfig, mapper: portmapper.New(portmapper.Config{Network: holepunch.SystemNetwork()})}
+// configuration of a direct path and alpn is its protocol.
+func NewCorePuncher(localIP string, quicConfig func(*quic.Config) *quic.Config, alpn string) coreapi.Puncher {
+	network := holepunch.SystemNetwork()
+	return &corePuncher{
+		network: network,
+		sockets: holepunch.SocketOptions{
+			// local_ip prefers an address of its family; both families
+			// stay allowed.
+			LocalAddrs: p2pLocalAddrs(localIP),
+			Families:   []protocol.Family{protocol.FamilyUDP4, protocol.FamilyUDP6},
+			PortMapper: portmapper.New(portmapper.Config{Network: network}),
+			// The server chooses the STUN servers (p2p_stun_servers).
+			ThirdPartySTUN: true,
+		},
+		quic: quicConfig(p2pQUICConfig()),
+		alpn: alpn,
+	}
 }
 
+// Punch runs holepunch over ctrl, which the core session secures, and brings
+// QUIC up on the punched socket, each side pinning the certificate the other
+// sent through the coordinator: the visitor is the initiator and dials, the
+// provider the responder and accepts. A provider accepts the background mode
+// the server offers; a visitor asks for it.
 func (p *corePuncher) Punch(ctx context.Context, ctrl net.Conn, background, accept bool) (*coreapi.DirectPath, error) {
-	role := "visitor"
-	if accept {
-		role = "provider"
+	opts := holepunch.Options{
+		Env:           holepunch.Env{Net: p.network, Logger: p2pLog},
+		Sockets:       p.sockets,
+		ExpectRole:    protocol.RoleInitiator,
+		TransportMode: p2pTransportMode,
+		TransportData: p2pLocalPin(),
 	}
-	opts := p2pOptions(p.localIP, p.mapper, background || accept, role)
-	opts.ControlSecurity = protocol.ControlSecurityDeclared
-	//noinspection GoResourceLeak
-	sess, err := holepunch.Punch(ctx, ctrl, opts)
+	if accept {
+		opts.ExpectRole = protocol.RoleResponder
+	}
+	if background || accept {
+		opts.Mode = protocol.ModeBackground
+	}
+	// holepunch.Punch consumes the signal. The returned session is closed
+	// below if QUIC setup fails; otherwise the direct path owns it.
+	//goland:noinspection GoResourceLeak
+	sess, err := holepunch.Punch(ctx, holepunch.StreamSignal(ctrl), opts)
 	if err != nil {
+		var he *holepunch.Error
+		if errors.As(err, &he) && (he.Advice == protocol.AdviceRelayOnly || he.RetryAfter > 0) {
+			return nil, &coreapi.PunchFailure{Err: err, RetryAfter: he.RetryAfter, RelayOnly: he.Advice == protocol.AdviceRelayOnly}
+		}
 		return nil, err
 	}
-	pin, err := p2pPeerPin(sess)
+	path, err := p2pQUIC(ctx, sess, p.quic, p.alpn, accept)
 	if err != nil {
 		_ = sess.Close()
 		return nil, err
 	}
-	qcfg := p.quic(p2pQUICConfig())
-	var c *quicpath.Conn
-	if accept {
-		c, err = quicpath.Accept(ctx, sess, withH3(p2pServerTLS(pin)), qcfg)
-	} else {
-		c, err = quicpath.Dial(ctx, sess, withH3(p2pClientTLS(pin)), qcfg)
-	}
-	if err != nil {
-		_ = sess.Close()
-		return nil, err
-	}
-	return directPathOf(c.QUIC(), func() { _ = c.Close() }), nil
-}
-
-func directPathOf(qc *quic.Conn, closeFn func()) *coreapi.DirectPath {
-	return &coreapi.DirectPath{QUIC: qc, Close: closeFn}
-}
-
-func withH3(t *tls.Config) *tls.Config {
-	t.NextProtos = []string{"h3"}
-	return t
+	return path, nil
 }

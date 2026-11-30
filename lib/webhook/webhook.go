@@ -23,6 +23,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/djylb/lifecycle/backoff"
 	"github.com/djylb/nps/lib/event"
 	"github.com/djylb/slogx"
 )
@@ -147,7 +148,7 @@ func (s *Sender) deliver(e event.Event) error {
 	if err != nil {
 		return err
 	}
-	wait := s.cfg.Backoff
+	retryWait := backoff.New(backoff.Config{Initial: s.cfg.Backoff, Max: maxBackoff}, nil)
 	for attempt := 0; ; attempt++ {
 		retry, err := s.attempt(e, body)
 		if err == nil {
@@ -157,14 +158,13 @@ func (s *Sender) deliver(e event.Event) error {
 		if !retry || attempt >= s.cfg.Retries {
 			return err
 		}
-		t := time.NewTimer(wait)
+		t := time.NewTimer(retryWait.Next())
 		select {
 		case <-t.C:
 		case <-s.ctx.Done():
 			t.Stop()
 			return s.ctx.Err()
 		}
-		wait = min(wait*2, maxBackoff)
 	}
 }
 

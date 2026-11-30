@@ -166,8 +166,8 @@ func NewAcceptor(store Store, opts Options) (*Acceptor, error) {
 	a := &Acceptor{links: map[uint64]*peerLink{}, usage: map[uint64]*linkUsage{}, clock: time.Now, table: newHandleTable(store), key: key, hello: serverHello(), sess: map[int][]*serverSession{},
 		grants: map[int][]*pipeGrant{}, sessionOpts: opts.Session, limits: opts.Compress.normalized(), maxPipes: opts.MaxPipes, shapingFrom: opts.ShapingSource,
 		admitKey: opts.AdmitKey, stalled: map[netip.Prefix]int{}, stallMax: maxStalled, stallPerSource: maxStalledPerSource}
-	base := boundBuffers(&zmux.Config{AllowRecordMode: a.allowJoinMode, AuthorizeJoin: a.authorizeJoin, MaxLanes: maxLanesOf(opts.MaxLanes),
-		EnableDatagrams: true, MaxPipes: sessionMaxPipes, ResumeTimeout: resumeTimeoutOf(opts.ResumeTimeout)})
+	base := boundBuffers(&zmux.Config{AllowRecordMode: a.allowJoinMode, SessionPolicy: sessionPolicy(a.authorizeJoin, sessionMaxPipes), MaxLanes: maxLanesOf(opts.MaxLanes),
+		EnableDatagrams: true, ResumeTimeout: resumeTimeoutOf(opts.ResumeTimeout), PeerQuality: true})
 	a.zl, err = zmux.NewListener(&zmux.ListenerConfig{
 		Config: base,
 		SessionConfig: func(_ context.Context, _ *zmux.CarrierInfo, admitted any) (*zmux.Config, error) {
@@ -945,15 +945,44 @@ func (s *serverSession) Since() time.Time       { return s.since }
 // order.
 func (s *serverSession) Pipes() []coreapi.PipeInfo {
 	stats := s.zc.PipeStats()
+	peerRx := map[zmux.PipeID]float64{}
+	if v, err := s.zc.Capacity(); err == nil {
+		for _, m := range v.Members {
+			for _, q := range m.Paths {
+				if r := q.Receive; r != nil && r.Delivery != nil && r.Delivery.Source == zmux.QualityPeer {
+					peerRx[q.Pipe] = r.Delivery.Value
+				}
+			}
+		}
+	}
 	out := make([]coreapi.PipeInfo, 0, len(stats))
 	for _, p := range stats {
-		if usable(p) {
-			out = append(out, coreapi.PipeInfo{Carrier: kindLabel(p.Variant, p.Carrier), RTT: p.SmoothedRTT,
-				Attached: p.AttachedFor, Sent: p.BytesSent, Received: p.BytesReceived, Rate: p.DeliveryRate, Standby: p.Standby})
+		if !usable(p) {
+			continue
 		}
+		info := coreapi.PipeInfo{Carrier: kindLabel(p.Variant, p.Carrier), RTT: p.SmoothedRTT,
+			Attached: p.AttachedFor, Sent: p.BytesSent, Received: p.BytesReceived, Rate: p.DeliveryRate, Standby: p.Standby,
+			Health: p.Health.Send.State.String(), QueueDelay: p.QueueDelay, Idle: p.SinceLastTraffic}
+		if p.Health.Send.State != zmux.PipeHealthUsable && p.Health.Send.Reason != 0 { // 0: no reason, which the web shows as nothing
+			info.HealthReason = p.Health.Send.Reason.String()
+		}
+		if p.CarrierLoss != nil {
+			info.Loss, info.HasLoss = p.CarrierLoss.Rate()
+		}
+		if r, ok := peerRx[p.PipeID]; ok {
+			info.PeerRx, info.HasPeerRx = uint64(r), true
+		}
+		if p.Held {
+			info.Held = p.HeldBy.String()
+		}
+		out = append(out, info)
 	}
 	return out
 }
+
+// InjectionRejects implements coreapi.Session: the cover requests the
+// shaping of the session refused.
+func (s *serverSession) InjectionRejects() uint64 { return s.zc.ShapingStats().Injections.Rejected }
 
 // Close implements coreapi.Session.
 func (s *serverSession) Close() error {

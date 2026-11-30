@@ -16,14 +16,14 @@ import (
 	"github.com/zmuxio/zmux-go/shaping"
 )
 
-func quicBundle(def, q int) string {
-	b := func(n int) string { return `"budget":{"wire":{"initial":` + strconv.Itoa(n) + `}}` }
-	return `{"kinds":{"default":[{` + b(def) + `}],"quic":[{` + testHandshakes + `,` + testMachines + `,` + b(q) + `}]}}`
+func quicBundle(n int) string {
+	return defaultOnly(n)[:len(defaultOnly(n))-2] + `,"quic":[{` + testHandshakes + `,` + testMachines + `}]}}`
 }
 
 // defaultOnly has no entry of the kind of a direct path.
 func defaultOnly(n int) string {
-	return `{"kinds":{"default":[{` + testHandshakes + `,` + testMachines + `,"budget":{"wire":{"initial":` + strconv.Itoa(n) + `}}}]}}`
+	b := `{"wire":{"ceiling":` + strconv.Itoa(n) + `,"initial":` + strconv.Itoa(n) + `}}`
+	return `{"session_budget":{"up":` + b + `,"down":` + b + `},"kinds":{"default":[{` + testHandshakes + `,` + testMachines + `}]}}`
 }
 
 // shapedEnds turns the switch of the given clients on, sets the bundle and
@@ -58,7 +58,8 @@ func (p *peerEnv) providerSession(t *testing.T) *zmux.Conn {
 	return zc
 }
 
-func spent(zc *zmux.Conn) uint64 { return zc.ShapingStats().WireSpent }
+// spent is what the session's shaping added to its records.
+func spent(zc *zmux.Conn) uint64 { return zc.ShapingMeters().ConsumedBytes }
 
 func openEcho(t *testing.T, ctx context.Context, v *Visitor) net.Conn {
 	t.Helper()
@@ -98,7 +99,7 @@ func bulkEcho(t *testing.T, c net.Conn, n int) {
 func TestNestedShapedOnDirect(t *testing.T) {
 	p := startPeer(t, false)
 	ctx := peerCtx(t)
-	p.shapedEnds(t, ctx, quicBundle(900000, 50000), true, true)
+	p.shapedEnds(t, ctx, quicBundle(50000), true, true)
 	v := p.visitor(t, wire.ConnDirect, time.Hour)
 	c := openEcho(t, ctx, v)
 	bulkEcho(t, c, 128<<10)
@@ -112,13 +113,7 @@ func TestNestedShapedOnDirect(t *testing.T) {
 			t.Fatalf("%s: %+v", what, s)
 		}
 		if left := zc.ShapingMeters().WireLeft; left > 50000 {
-			t.Fatalf("%s: left %d, not the account of the quic entry", what, left)
-		}
-	}
-	// The outer sessions have accounts of their own, of the default entry.
-	for what, zc := range map[string]*zmux.Conn{"visitor": mustLive(p.outer.live()).zc, "provider": p.provider.zc} {
-		if left := zc.ShapingMeters().WireLeft; left <= 50000 {
-			t.Fatalf("outer %s: left %d", what, left)
+			t.Fatalf("%s: left %d, not the session budget", what, left)
 		}
 	}
 }
@@ -197,7 +192,7 @@ func TestNestedEstablishLengths(t *testing.T) {
 	if n := helloLen(t, zmux.CarrierQUIC, slot); n != plain {
 		t.Fatalf("no bundle: %d, plain %d", n, plain)
 	}
-	p, err := newShapingPlan([]byte(quicBundle(900000, 900000)))
+	p, err := newShapingPlan([]byte(quicBundle(900000)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +222,7 @@ func TestNestedFollowsReplaceAndClear(t *testing.T) {
 	}
 
 	// A bundle arriving reaches the session that is up.
-	p.shapedEnds(t, ctx, quicBundle(900000, 600000), true, true)
+	p.shapedEnds(t, ctx, quicBundle(600000), true, true)
 	waitFor(t, "first bundle followed", func() bool {
 		return vz.ShapingMeters().WireLeft > 0 && pz.ShapingMeters().WireLeft > 0
 	})
@@ -236,7 +231,7 @@ func TestNestedFollowsReplaceAndClear(t *testing.T) {
 		t.Fatalf("not shaped: %d %d", spent(vz), spent(pz))
 	}
 
-	next := quicBundle(900000, 30000)
+	next := quicBundle(30000)
 	p.a.SetShaping([]byte(next))
 	waitFor(t, "replacement", func() bool {
 		return vz.ShapingMeters().WireLeft <= 30000 && pz.ShapingMeters().WireLeft <= 30000
@@ -263,7 +258,7 @@ func TestNestedOneEndShaped(t *testing.T) {
 		t.Run("visitor="+strconv.FormatBool(visitor), func(t *testing.T) {
 			p := startPeer(t, false)
 			ctx := peerCtx(t)
-			p.shapedEnds(t, ctx, quicBundle(900000, 900000), !visitor, visitor)
+			p.shapedEnds(t, ctx, quicBundle(900000), !visitor, visitor)
 			v := p.visitor(t, wire.ConnDirect, time.Hour)
 			bulkEcho(t, openEcho(t, ctx, v), 256<<10)
 			shaped, plain := mustLive(v.live()).zc, p.providerSession(t)

@@ -1,7 +1,7 @@
 <div class="row tile">
     <div class="col-md-12 col-md-auto">
         <div class="ibox float-e-margins">
-            <h3 class="ibox-title" langtag="page-add"></h3>
+            <h3 class="ibox-title"><span langtag="page-add"></span> <span id="form-kind"></span></h3>
             <div class="ibox-content">
                 <form class="form-horizontal resource-form">
                     <div class="resource-form-tools">
@@ -41,7 +41,7 @@
                             <div class="form-group" id="client_id">
                                 <label class="control-label font-bold" langtag="word-clientid"></label>
                                 <div class="col-sm-12">
-                                    <select class="form-control" name="client_id" data-live-search="true"></select>
+                                    <select class="form-control" name="client_id" data-live-search="true" required></select>
                                 </div>
                             </div>
                             <div class="form-group">
@@ -83,7 +83,7 @@
                             <div class="form-group" id="target">
                                 <label class="control-label font-bold" langtag="word-target"></label>
                                 <div class="col-sm-12">
-                                    <textarea class="form-control" langtag="info-suchasiplist" name="target" placeholder="" rows="4"></textarea>
+                                    <textarea class="form-control" langtag="info-suchasiplist" name="target" placeholder="" rows="4" required></textarea>
                                     <span class="help-block m-b-none" langtag="info-targettunnel"></span>
                                     <span class="help-block m-b-none port-range-hint" langtag="info-portrangetarget"></span>
                                 </div>
@@ -118,7 +118,6 @@
                                         <option value="" langtag="word-compressinherit"></option>
                                         <option value="snappy">snappy</option>
                                         <option value="zstd">zstd</option>
-                                        <option value="flate">flate</option>
                                         <option value="off" langtag="word-compressoff"></option>
                                     </select>
                                     <span class="help-block m-b-none" langtag="info-compressalg"></span>
@@ -416,7 +415,9 @@
         $("#type").val(('{{.type}}' == '') ? 'tcp' : '{{.type}}');
         resetForm()
         applyResourceSectionDefaults($("form.resource-form"), $("#type").val())
+        formKind()
         $("#type").on("change", function () {
+            formKind()
             resetForm()
             applyResourceSectionDefaults($("form.resource-form"), $("#type").val())
         })
@@ -432,7 +433,15 @@
     });
 
     function getClientList() {
-        const clientId = "{{if .t.Client.Id}}{{.t.Client.Id}}{{else}}{{.client_id}}{{end}}"; // 根据优先级选择
+        var preset = "{{if .t.Client.Id}}{{.t.Client.Id}}{{else}}{{.client_id}}{{end}}";
+        if (preset) return initClientPicker(preset);
+        // a sole client is picked for the user
+        $.post("{{.web_base_url}}/client/list", {order: "asc", offset: 0, limit: 2}, function (r) {
+            initClientPicker(r && r.total === 1 && r.rows.length ? String(r.rows[0].Id) : "");
+        }, "json").fail(function () { initClientPicker(""); });
+    }
+
+    function initClientPicker(clientId) {
         $("select[name='client_id']").selectpicker({
             liveSearch: true,
             source: {
@@ -493,5 +502,14 @@
             noneResultsText: languages['content']['bootstrap-select']['noneResultsText'][current]
         };
         getClientList();
+    }
+    // A new point-to-point tunnel goes on to the command of its visitor.
+    window.npsAddedURL = function (id) {
+        return $("#type").val() === "secret" ? "{{.web_base_url}}/index/launch?id=" + id : "";
+    };
+    // formKind names the tunnel kind in the page title.
+    function formKind() {
+        $("#form-kind").attr("langtag", "scheme-" + $("#type").val());
+        $("body").setLang(".ibox-title");
     }
 </script>

@@ -446,7 +446,7 @@ func TestNormalizeTargetType(t *testing.T) {
 }
 
 func TestNormalizeCompress(t *testing.T) {
-	for in, want := range map[string]string{"": "", "snappy": "snappy", " ZSTD ": "zstd", "flate": "flate", "off": "off", "none": "", "gzip": ""} {
+	for in, want := range map[string]string{"": "", "snappy": "snappy", " ZSTD ": "zstd", "flate": "snappy", "off": "off", "none": "", "gzip": ""} {
 		if got := NormalizeCompress(in); got != want {
 			t.Errorf("NormalizeCompress(%q) = %q, want %q", in, got, want)
 		}
@@ -455,11 +455,20 @@ func TestNormalizeCompress(t *testing.T) {
 		t.Error("NormalizeClientCompress")
 	}
 	// the override reaches the stream the way ResolveCompress reads it
-	if got := ResolveCompress(&Client{Cnf: &Config{Compress: true}}, NormalizeCompress("flate")); len(got) != 1 || got[0] != "flate" {
+	if got := ResolveCompress(&Client{Cnf: &Config{Compress: true}}, NormalizeCompress("flate")); len(got) != 1 || got[0] != "snappy" {
 		t.Errorf("ResolveCompress = %v", got)
 	}
 	if got := ResolveCompress(&Client{Cnf: &Config{Compress: true}}, NormalizeCompress("off")); got != nil {
 		t.Errorf("off = %v", got)
+	}
+}
+
+func TestReplaceRetiredCompress(t *testing.T) {
+	if a, ok := ReplaceRetiredCompress(" Flate "); !ok || a != "snappy" {
+		t.Errorf("flate: %q %v", a, ok)
+	}
+	if a, ok := ReplaceRetiredCompress("zstd"); ok || a != "zstd" {
+		t.Errorf("zstd: %q %v", a, ok)
 	}
 }
 
@@ -480,7 +489,7 @@ func TestParseClientCompress(t *testing.T) {
 		{"1", "bogus", true, ""},
 		{"snappy", "", true, "snappy"},
 		{"zstd", "flate", true, "zstd"},
-		{" Flate ", "", true, "flate"},
+		{" Flate ", "", true, "snappy"},
 	} {
 		on, alg := ParseClientCompress(c.compress, c.alg)
 		if on != c.on || alg != c.want {

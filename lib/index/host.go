@@ -1,208 +1,95 @@
 package index
 
 import (
-	"maps"
+	"slices"
 	"strings"
-	"sync"
-	"sync/atomic"
+
+	"github.com/djylb/portmux/hostmatch"
 )
 
-type node struct {
-	children map[string]*node
-	ids      map[int]struct{}
+// DomainIndex maps host patterns to the ids of the entries that carry them.
+type DomainIndex struct {
+	m hostmatch.Map[[]int]
 }
 
-type DomainTree struct {
-	root *node
-}
+func NewDomainIndex() *DomainIndex { return &DomainIndex{} }
 
-func NewDomainTree() *DomainTree {
-	return &DomainTree{
-		root: &node{
-			children: make(map[string]*node),
-			ids:      make(map[int]struct{}),
-		},
+// hostPatterns returns the patterns under which an entry named host is
+// indexed. Host entries may carry the legacy "*example.com", which stands for
+// the domain and its subdomains; a name no pattern can express is not indexed.
+func hostPatterns(host string) []string {
+	ps, err := hostmatch.RewriteLegacyPattern(strings.ToLower(strings.TrimSpace(host)))
+	if err != nil {
+		return nil
 	}
+	return ps
 }
 
-func (dt *DomainTree) CloneAdd(domain string, id int) *DomainTree {
-	parts := splitDomain(domain)
-	newRoot := dt.root.cloneAdd(parts, id)
-	return &DomainTree{root: newRoot}
-}
-
-func (n *node) cloneAdd(parts []string, id int) *node {
-	newChildren := make(map[string]*node, len(n.children))
-	maps.Copy(newChildren, n.children)
-	newIDs := make(map[int]struct{}, len(n.ids)+1)
-	for iid := range n.ids {
-		newIDs[iid] = struct{}{}
+func (x *DomainIndex) Add(host string, id int) {
+	ps := hostPatterns(host)
+	if len(ps) == 0 {
+		return
 	}
-
-	if len(parts) == 0 {
-		newIDs[id] = struct{}{}
-		return &node{children: newChildren, ids: newIDs}
-	}
-
-	p := parts[0]
-	child, ok := n.children[p]
-	if !ok {
-		child = &node{
-			children: make(map[string]*node),
-			ids:      make(map[int]struct{}),
+	_ = x.m.TryEdit(func(b *hostmatch.MapBuilder[[]int]) {
+		for _, p := range ps {
+			b.Update(p, func(old []int, _ bool) []int {
+				if slices.Contains(old, id) {
+					return old
+				}
+				return append(slices.Clip(old), id)
+			})
 		}
-	}
-	newChildren[p] = child.cloneAdd(parts[1:], id)
-	return &node{children: newChildren, ids: newIDs}
+	})
 }
 
-func (dt *DomainTree) CloneRemove(domain string, id int) *DomainTree {
-	parts := splitDomain(domain)
-	newRoot, _ := dt.root.cloneRemove(parts, id)
-	if newRoot == nil {
-		return NewDomainTree()
+func (x *DomainIndex) Remove(host string, id int) {
+	ps := hostPatterns(host)
+	if len(ps) == 0 {
+		return
 	}
-	return &DomainTree{root: newRoot}
-}
-
-func (n *node) cloneRemove(parts []string, id int) (*node, bool) {
-	newChildren := make(map[string]*node, len(n.children))
-	maps.Copy(newChildren, n.children)
-	newIDs := make(map[int]struct{}, len(n.ids))
-	for iid := range n.ids {
-		newIDs[iid] = struct{}{}
-	}
-
-	if len(parts) == 0 {
-		delete(newIDs, id)
-	} else {
-		p := parts[0]
-		if child, ok := n.children[p]; ok {
-			if nc, del := child.cloneRemove(parts[1:], id); del {
-				delete(newChildren, p)
+	_ = x.m.TryEdit(func(b *hostmatch.MapBuilder[[]int]) {
+		for _, p := range ps {
+			old, ok := b.Get(p)
+			if !ok || !slices.Contains(old, id) {
+				continue
+			}
+			if rest := slices.DeleteFunc(slices.Clone(old), func(v int) bool { return v == id }); len(rest) > 0 {
+				b.Set(p, rest)
 			} else {
-				newChildren[p] = nc
+				b.Delete(p)
+			}
+		}
+	})
+}
+
+// Lookup returns the ids of the entries whose pattern matches host.
+func (x *DomainIndex) Lookup(host string) []int {
+	var out []int
+	snap := x.m.Load()
+	host = strings.TrimSpace(host)
+	if host == "" {
+		// A request without a name still reaches an entry for "*".
+		out = slices.Clone(mustGet(snap, "*"))
+	}
+	for _, ids := range snap.Matches(host) {
+		for _, id := range ids {
+			if !slices.Contains(out, id) {
+				out = append(out, id)
 			}
 		}
 	}
-
-	if len(newIDs) == 0 && len(newChildren) == 0 {
-		return nil, true
-	}
-	return &node{children: newChildren, ids: newIDs}, false
+	return out
 }
 
-func (dt *DomainTree) Lookup(domain string) []int {
-	parts := splitDomain(domain)
-	out := make(map[int]struct{})
-	dt.lookup(dt.root, parts, 0, out)
-	res := make([]int, 0, len(out))
-	for id := range out {
-		res = append(res, id)
-	}
-	return res
-}
-
-func (dt *DomainTree) lookup(n *node, parts []string, depth int, out map[int]struct{}) {
-	if n == nil {
-		return
-	}
-	for id := range n.ids {
-		out[id] = struct{}{}
-	}
-	if depth >= len(parts) {
-		return
-	}
-	p := parts[depth]
-	if child, ok := n.children[p]; ok {
-		dt.lookup(child, parts, depth+1, out)
-	}
-	//if child, ok := n.children["*"]; ok {
-	//	dt.lookup(child, parts, depth+1, out)
-	//}
-}
-
-func splitDomain(domain string) []string {
-	d := strings.ToLower(strings.TrimSpace(domain))
-	if d == "" {
-		return nil
-	}
-	parts := strings.Split(d, ".")
-	for i, j := 0, len(parts)-1; i < j; i, j = i+1, j-1 {
-		parts[i], parts[j] = parts[j], parts[i]
-	}
-	return parts
-}
-
-func (dt *DomainTree) Has(domain string, id int) bool {
-	parts := splitDomain(domain)
-	n := dt.root
-	for _, p := range parts {
-		if n == nil {
-			return false
+func (x *DomainIndex) Destroy() {
+	_ = x.m.TryEdit(func(b *hostmatch.MapBuilder[[]int]) {
+		for p := range x.m.Load().All() {
+			b.Delete(p)
 		}
-		n = n.children[p]
-	}
-	if n == nil {
-		return false
-	}
-	_, ok := n.ids[id]
-	return ok
+	})
 }
 
-type DomainIndex struct {
-	treeStore atomic.Value // holds *DomainTree
-	mu        sync.Mutex
-}
-
-func NewDomainIndex() *DomainIndex {
-	di := &DomainIndex{}
-	di.treeStore.Store(NewDomainTree())
-	return di
-}
-
-func normalizeDomain(domain string) string {
-	d := strings.ToLower(strings.TrimSpace(domain))
-	d = strings.TrimPrefix(d, "*.")
-	d = strings.TrimPrefix(d, "*")
-	return d
-}
-
-func (di *DomainIndex) Lookup(domain string) []int {
-	d := strings.ToLower(strings.TrimSpace(domain))
-	return di.treeStore.Load().(*DomainTree).Lookup(d)
-}
-
-func (di *DomainIndex) Add(domain string, id int) {
-	d := normalizeDomain(domain)
-	di.mu.Lock()
-	defer di.mu.Unlock()
-
-	old := di.treeStore.Load().(*DomainTree)
-	if old.Has(d, id) {
-		return
-	}
-
-	newTree := old.CloneAdd(d, id)
-	di.treeStore.Store(newTree)
-}
-
-func (di *DomainIndex) Remove(domain string, id int) {
-	d := normalizeDomain(domain)
-	di.mu.Lock()
-	defer di.mu.Unlock()
-
-	old := di.treeStore.Load().(*DomainTree)
-	if !old.Has(d, id) {
-		return
-	}
-
-	newTree := old.CloneRemove(d, id)
-	di.treeStore.Store(newTree)
-}
-
-func (di *DomainIndex) Destroy() {
-	di.mu.Lock()
-	defer di.mu.Unlock()
-	di.treeStore.Store(NewDomainTree())
+func mustGet(s *hostmatch.Snapshot[[]int], pattern string) []int {
+	ids, _ := s.Get(pattern)
+	return ids
 }

@@ -357,8 +357,12 @@ func (s *Server) initFromDb() {
 	s.addKeyClients(cfg.Runtime.PublicVKey, cfg.Runtime.VisitorVKey)
 	//Initialize services in server-side files
 	s.db.JsonDb.Tasks.Range(func(key, value any) bool {
-		if value.(*model.Tunnel).Status {
-			_ = s.AddTunnel(value.(*model.Tunnel))
+		t := value.(*model.Tunnel)
+		if t.Status {
+			if t.OpenProxy(t.Client, s.db.GetGlobal()) {
+				log.Warn("open proxy: no authentication and no source whitelist", "tunnel", t.Id, "port", t.Port, "mode", t.Mode)
+			}
+			_ = s.AddTunnel(t)
 		}
 		return true
 	})
@@ -738,47 +742,55 @@ func (s *Server) clientShaped(c *model.Client) *model.ShapedStats {
 		Clamped: st.Clamped, InjectDropped: st.InjectDropped, Faults: st.Faults}
 }
 
-func (s *Server) dealClientData() {
+// fillClientState sets what the bridge knows of client v now: whether it
+// is connected, its version, carrier, addresses, link and whether it can be
+// updated. The lists and the live status read the client after this.
+func (s *Server) fillClientState(v *model.Client) {
 	b := s.bridge
-	s.db.JsonDb.Clients.Range(func(key, value any) bool {
-		v := value.(*model.Client)
-		if vv, ok := b.Client.Load(v.Id); ok {
-			v.IsConnect = true
-			v.CanUpdate = s.ClientCanUpdate(v.Id)
-			v.Shaped = s.clientShaped(v)
-			v.Link = b.ClientLink(v.Id)
-			v.MarkSeen(time.Now())
-			cli := vv.(*bridge.Client)
-			node, ok := cli.GetNodeByUUID(cli.LastUUID)
-			var ver string
-			if ok {
-				ver = node.Version
-			}
-			count := cli.NodeCount()
-			if count > 1 {
-				ver = fmt.Sprintf("%s(%d)", ver, cli.NodeCount())
-			}
-			v.Version = ver
-		} else if v.Id <= 0 {
-			if servercfg.Current().Feature.AllowLocalProxy {
-				v.IsConnect = v.Status
-				v.CanUpdate, v.Shaped, v.Link = false, nil, nil
-				v.Version = version.VERSION
-				v.Mode = "local"
-				v.LocalAddr = netaddr.GetOutboundIP().String()
-				// Add Local Client
-				if !b.Connected(v.Id) && v.Status {
-					b.Client.Store(v.Id, bridge.NewClient(v.Id, bridge.NewLocalNode("127.0.0.1", version.VERSION), bridge.Primary))
-					log.Debug("virtual client inserted", "client", v.Id)
-				}
-			} else {
-				v.IsConnect = false
-				v.CanUpdate, v.Shaped, v.Link = false, nil, nil
+	if vv, ok := b.Client.Load(v.Id); ok {
+		v.IsConnect = true
+		v.CanUpdate = s.ClientCanUpdate(v.Id)
+		v.Shaped = s.clientShaped(v)
+		v.Link = b.ClientLink(v.Id)
+		v.MarkSeen(time.Now())
+		cli := vv.(*bridge.Client)
+		node, ok := cli.GetNodeByUUID(cli.LastUUID)
+		var ver string
+		if ok {
+			ver = node.Version
+		}
+		count := cli.NodeCount()
+		if count > 1 {
+			ver = fmt.Sprintf("%s(%d)", ver, cli.NodeCount())
+		}
+		v.Version = ver
+	} else if v.Id <= 0 {
+		if servercfg.Current().Feature.AllowLocalProxy {
+			v.IsConnect = v.Status
+			v.CanUpdate, v.Shaped, v.Link = false, nil, nil
+			v.Version = version.VERSION
+			v.Mode = "local"
+			v.LocalAddr = netaddr.GetOutboundIP().String()
+			// Add Local Client
+			if !b.Connected(v.Id) && v.Status && b.AddLocalClient(v.Id, version.VERSION) {
+				log.Debug("virtual client inserted", "client", v.Id)
 			}
 		} else {
 			v.IsConnect = false
 			v.CanUpdate, v.Shaped, v.Link = false, nil, nil
 		}
+	} else {
+		v.IsConnect = false
+		v.CanUpdate, v.Shaped, v.Link = false, nil, nil
+	}
+}
+
+// RefreshClientState sets the connection state of client c now.
+func (s *Server) RefreshClientState(c *model.Client) { s.fillClientState(c) }
+
+func (s *Server) dealClientData() {
+	s.db.JsonDb.Clients.Range(func(key, value any) bool {
+		s.fillClientState(value.(*model.Client))
 		return true
 	})
 	// Sum the traffic of each client's hosts and tasks first, so that the
@@ -829,6 +841,7 @@ func (s *Server) flowSession(ctx context.Context, m time.Duration) {
 		case <-ticker.C:
 			s.storeAll()
 		case <-ctx.Done():
+			s.storeAll()
 			return
 		}
 	}
@@ -836,6 +849,17 @@ func (s *Server) flowSession(ctx context.Context, m time.Duration) {
 
 func (s *Server) storeAll() {
 	db := s.db.JsonDb
+	// A client still connected was seen now; a restart then does not show
+	// the time of its connection or of the last list.
+	now := time.Now()
+	db.Clients.Range(func(_, value any) bool {
+		if c := value.(*model.Client); c.Id > 0 {
+			if _, ok := s.bridge.Client.Load(c.Id); ok {
+				c.MarkSeen(now)
+			}
+		}
+		return true
+	})
 	for _, store := range []func() error{db.StoreHostToJsonFile, db.StoreTasksToJsonFile, db.StoreClientsToJsonFile, db.StoreGlobalToJsonFile} {
 		if err := store(); err != nil {
 			log.Error("store write failed", "err", err)

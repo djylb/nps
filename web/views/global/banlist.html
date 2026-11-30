@@ -4,29 +4,13 @@
             <div class="ibox float-e-margins">
                 <div class="ibox-title">
                     <h5 langtag="word-banlist"></h5>
-                    <div class="ibox-tools">
-                        <a class="collapse-link">
-                            <i class="fa fa-chevron-up"></i>
-                        </a>
-                        <a class="close-link">
-                            <i class="fa fa-times"></i>
-                        </a>
-                    </div>
                 </div>
 
                 <div class="content">
                     <div class="table-responsive">
                         <div id="toolbar">
-                            <div class="d-flex w-100">
-                                <a class="btn btn-danger dim" onclick="unbanAll()">
-                                    <i class="fa fa-fw fa-lg fa-eraser"></i>
-                                    <span langtag="word-unbanall"></span>
-                                </a>
-                                <a class="btn btn-primary dim ml-2" onclick="cleanList()">
-                                    <i class="fa fa-fw fa-lg fa-sync"></i>
-                                    <span langtag="word-refresh"></span>
-                                </a>
-                            </div>
+                            <button type="button" class="nps-btn" onclick="cleanList()"><i class="fa fa-broom" aria-hidden="true"></i><span langtag="word-banclean"></span></button>
+                            <button type="button" class="nps-btn nps-danger" onclick="unbanAll()"><i class="fa fa-eraser" aria-hidden="true"></i><span langtag="word-unbanall"></span></button>
                         </div>
                     </div>
                 </div>
@@ -40,8 +24,9 @@
 </div>
 
 <script>
-    $('#table').bootstrapTable({
+    npsList.init('#table', {
         toolbar: "#toolbar",
+        uniqueId: 'key',
         method: 'post',
         url: window.location,
         search: true,
@@ -50,12 +35,8 @@
         showHeader: true,
         showColumns: true,
         showRefresh: true,
-        pagination: false,
+        pagination: true,
         sidePagination: 'client',
-        cookie: true,
-        cookieIdTable: 'banlist',
-        cookieStorage: 'localStorage',
-        cookiesEnabled: ['bs.table.sortOrder', 'bs.table.sortName', 'bs.table.sortPriority', 'bs.table.pageList', 'bs.table.hiddenColumns'],
         smartDisplay: true,
         responseHandler: function (res) {
             if (res && Array.isArray(res.rows)) {
@@ -114,26 +95,26 @@
                 sortable: true
             },
             {
-                field: 'operate',
+                field: 'option',
                 title: '<span langtag="word-option"></span>',
                 formatter: function (value, row) {
                     var k = (row && row.key != null) ? String(row.key) : '';
-                    return '<a class="btn btn-danger btn-sm btn-unban" data-key="' + escapeHtml(k) + '">'
-                        + '<i class="fa fa-trash"></i> <span langtag="word-delete"></span></a>';
+                    return '<div class="nps-row-actions"><button type="button" class="nps-icon-btn nps-danger btn-unban" data-key="' + escapeHtml(k) + '" langtitle="word-delete">'
+                        + '<i class="fa fa-trash" aria-hidden="true"></i><span class="sr-only" langtag="word-delete"></span></button></div>';
                 }
             }
         ]
-    });
+    }, {key: 'banlist'});
 
     $('#table').on('click', '.btn-unban', function () {
-        var key = $(this).data('key');
+        var key = this.getAttribute('data-key');
         unbanItem(key);
     });
 
-    function unbanAll() {
+    function unbanAll(ok) {
         var langobj = languages['content']['confirm']['unbanall'];
         var msg = (langobj[languages['current']] || langobj[languages['default']] || 'Are you sure you want to clear all ban records?');
-        if (!confirm(msg)) return;
+        if (!ok) { npsConfirm(msg, function () { unbanAll(true); }, {danger: true}); return; }
         $.ajax({
             type: "POST",
             url: "{{.web_base_url}}/global/unbanall",
@@ -165,10 +146,10 @@
         });
     }
 
-    function unbanItem(key) {
+    function unbanItem(key, ok) {
         var langobj = languages['content']['confirm']['unban'];
         var msg = (langobj[languages['current']] || langobj[languages['default']] || 'Are you sure you want to unban this record?');
-        if (!confirm(msg)) return;
+        if (!ok) { npsConfirm(msg, function () { unbanItem(key, true); }, {subject: key}); return; }
         $.ajax({
             type: "POST",
             url: "{{.web_base_url}}/global/unban",
@@ -185,9 +166,4 @@
         });
     }
 
-    window.addEventListener('resize', () => {
-        for (var key in charts) {
-            charts[key].resize();
-        }
-    });
 </script>

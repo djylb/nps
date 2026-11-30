@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -55,10 +56,10 @@ func startHTTPS(t *testing.T, e *certSelectEnv) string {
 	s := e.s.HttpsServer
 	s.BaseServer = &proxy.BaseServer{Bridge: listlessBridge{}, ErrorContent: []byte("nps 404")}
 	s.ErrorAlways = true
-	s.tlsNextProtos = []string{"http/1.1"}
+	s.tlsNextProtos = []string{"h2", "http/1.1"}
 	s.httpsListener = l
 	s.httpsServeListener = NewHttpsListener(l)
-	s.httpsServer = s.NewServer(0, "https")
+	s.httpsServer = s.newServer(0)
 	served := make(chan struct{})
 	started := make(chan struct{})
 	go func() { defer close(served); _ = s.httpsServer.Serve(s.httpsServeListener) }()
@@ -151,5 +152,64 @@ func TestHttpsNoEntryWithoutDefaultCertCloses(t *testing.T) {
 	addr := startHTTPS(t, e)
 	if _, _, err := httpsGet(addr, "default.test", e.deflt); err == nil {
 		t.Fatal("handshake succeeded without an entry or a default certificate")
+	}
+}
+
+// h2Statuses sends one request per authority over a single HTTP/2
+// connection established for sni and returns their status codes.
+func h2Statuses(t *testing.T, addr, sni string, cert testCert, authorities ...string) []int {
+	t.Helper()
+	pool := x509.NewCertPool()
+	leaf, err := x509.ParseCertificate(cert.der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.AddCert(leaf)
+	tr := &http.Transport{
+		TLSClientConfig:   &tls.Config{ServerName: sni, RootCAs: pool},
+		ForceAttemptHTTP2: true,
+	}
+	defer tr.CloseIdleConnections()
+	var codes []int
+	for _, a := range authorities {
+		req, err := http.NewRequest(http.MethodGet, "https://"+addr+"/", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = a
+		resp, err := (&http.Client{Transport: tr, Timeout: 5 * time.Second}).Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		if resp.ProtoMajor != 2 {
+			t.Fatalf("%s: protocol %s, want HTTP/2", a, resp.Proto)
+		}
+		codes = append(codes, resp.StatusCode)
+	}
+	return codes
+}
+
+func TestHttp2CoalescedAuthorityMisdirected(t *testing.T) {
+	e := newCertSelectEnv(t)
+	wild := newTestCert(t, "*.example.com")
+	narrow := newTestCert(t, "n.example.net")
+	e.addHost(1, 1, "a.example.com", "/", &wild)
+	e.addHost(2, 2, "c.other.test", "/", nil)
+	e.addHost(3, 3, "n.example.net", "/", &narrow)
+	addr := startHTTPS(t, e)
+	// Covered names get past the check (unknown ones answer the 404 page);
+	// names the certificate does not cover, sites of their own included,
+	// are misdirected.
+	got := h2Statuses(t, addr, "a.example.com", wild, "X.Example.Com:443", "x.example.com.", "c.other.test", "d.example.org")
+	want := []int{404, 404, http.StatusMisdirectedRequest, http.StatusMisdirectedRequest}
+	if !slices.Equal(got, want) {
+		t.Fatalf("wildcard certificate: statuses %v, want %v", got, want)
+	}
+	got = h2Statuses(t, addr, "n.example.net", narrow, "x.example.com", "a.example.com")
+	want = []int{http.StatusMisdirectedRequest, http.StatusMisdirectedRequest}
+	if !slices.Equal(got, want) {
+		t.Fatalf("narrow certificate: statuses %v, want %v", got, want)
 	}
 }

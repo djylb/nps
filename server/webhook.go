@@ -90,7 +90,7 @@ func (s *Server) ApplyWebhook(cfg servercfg.WebhookConfig) {
 	}, w.bus.Subscribe(cfg.QueueSize))
 	s.db.SetEventBus(w.bus)
 	if detach, err := slogx.Default.Attach(busRoute(w.bus)); err == nil {
-		w.detach = detach
+		w.detach = func() { _ = detach() }
 	} else {
 		w.detach = func() {}
 	}

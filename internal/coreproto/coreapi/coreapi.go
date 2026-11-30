@@ -32,6 +32,12 @@ var ErrDrained = errors.New("the server closed the session")
 // closed for its key: the key is no longer valid or the client is disabled.
 var ErrAuthClosed = errors.New("the server refused the client key")
 
+// ErrRefused is matched by the end of a client session that the server
+// refused after the handshake for a reason other than the key (a limit, a
+// record mode its client may not use). Like ErrAuthClosed it is terminal: the
+// client paces its next attempt as it does after a failed dial.
+var ErrRefused = errors.New("the server refused the session")
+
 // FirstBytes are the first bytes of a core protocol carrier on a port shared
 // with the old protocol: Establish Profiles 1 and 3, and Join.
 var FirstBytes = []string{"\x01", "\x02", "\x03"}
@@ -185,6 +191,9 @@ type Session interface {
 	// Pipes describes each pipe that carries data now, in pipe order; it
 	// follows pipes joining and leaving.
 	Pipes() []PipeInfo
+	// InjectionRejects counts the cover requests the session's shaping
+	// refused.
+	InjectionRejects() uint64
 	Since() time.Time
 	// OpenLink opens a link to the exit, within ctx: a connection to the
 	// target, bytes for TCP, length-prefixed frames as the old protocol
@@ -272,17 +281,42 @@ func AccessID(password []byte) []byte { return wire.AccessID(password) }
 type PipeInfo struct {
 	// Carrier names the carrier as Session.Carrier does.
 	Carrier string
-	// RTT is the smoothed round-trip time, 0 before a sample.
-	RTT time.Duration
-	// Attached is how long the pipe has been attached.
-	Attached time.Duration
-	// Sent and Received count the bytes over the pipe's life.
-	Sent, Received uint64
+	// Held is who holds the pipe (kept, carrying nothing): "", "local",
+	// "peer" or "both".
+	Held string
+	// HealthReason is why the sending direction is not usable, "" when it is.
+	HealthReason string
+	// Health is the state of the sending direction: joining, unknown,
+	// usable, unavailable, draining or ended.
+	Health string
+	// Received and Sent count the bytes over the pipe's life.
+	Received uint64
 	// Rate is the estimated delivery rate in bytes per second, 0 without
 	// an estimate.
 	Rate uint64
+	// Sent: see Received.
+	Sent uint64
+	// Attached is how long the pipe has been attached.
+	Attached time.Duration
+	// Loss is the fraction of carrier units lost sending, when HasLoss.
+	Loss float64
+	// QueueDelay is the forward queueing delay of the sending direction, 0
+	// without acknowledgement timing.
+	QueueDelay time.Duration
+	// PeerRx is the delivery rate the peer reports receiving on the pipe,
+	// bytes per second, when HasPeerRx (both ends report quality).
+	PeerRx uint64
+	// RTT is the smoothed round-trip time, 0 before a sample.
+	RTT time.Duration
+	// Idle is the time since traffic last went either way on the pipe;
+	// probes and acknowledgements do not count.
+	Idle time.Duration
 	// Standby reports a pipe kept ready and not used while others are.
 	Standby bool
+	// HasLoss: Loss is measured.
+	HasLoss bool
+	// HasPeerRx: the peer reports PeerRx.
+	HasPeerRx bool
 }
 
 // Limiter meters one direction of a relayed path. Its method set is what the
@@ -298,6 +332,10 @@ type Limiter interface {
 	TryAcquire(minBytes, maxBytes int64) (int64, error)
 	// Refund gives back n taken bytes that were not sent.
 	Refund(n int64)
+	// MaxBurstBytes is the largest reservation a single Acquire can make, -1
+	// for none (splice checks it against its smallest chunk). A limiter whose
+	// Acquire shortens minBytes to what it can give returns -1.
+	MaxBurstBytes() int64
 }
 
 // Forwarding resolves the source of an HTTP carrier behind trusted
@@ -483,6 +521,19 @@ type DirectPath struct {
 	QUIC  *quic.Conn
 	Close func() // ends the path and its socket
 }
+
+// PunchFailure is a punch that failed with advice for the next one: the
+// server expects no attempt to connect the pair (RelayOnly), or asked for a
+// pause (RetryAfter, zero for none). A Puncher returns it wrapped around the
+// cause; other errors carry no advice.
+type PunchFailure struct {
+	Err        error
+	RetryAfter time.Duration
+	RelayOnly  bool
+}
+
+func (e *PunchFailure) Error() string { return e.Err.Error() }
+func (e *PunchFailure) Unwrap() error { return e.Err }
 
 // Puncher makes direct paths of a link (§9.4).
 type Puncher interface {

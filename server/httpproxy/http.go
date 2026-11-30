@@ -122,8 +122,8 @@ func (s *HttpServer) handleProxy(w http.ResponseWriter, r *http.Request) {
 // serveProxy runs a request through the stages described in plan.go.
 func (s *HttpServer) serveProxy(w http.ResponseWriter, r *http.Request) {
 	// entry
-	host, err := s.store.GetInfoByHost(r.Host, r)
-	if err != nil || host.IsClose {
+	match, err := s.store.MatchRequest(r.Host, r)
+	if err != nil || match.Host.IsClose {
 		// the access line reports it
 		if isFallback(r) {
 			writeNotFound(w, s.fallback404())
@@ -138,6 +138,7 @@ func (s *HttpServer) serveProxy(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(s.ErrorContent)
 		return
 	}
+	host := match.Host
 	hv := host.View()
 	if proxy.SourceDeniedString(r.RemoteAddr, s.Bridge.GlobalSource(), host.Client, hv.Source, host.Host) {
 		abortRequest()
@@ -184,7 +185,7 @@ func (s *HttpServer) serveProxy(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// rewrite
-	p.rewritePath(r)
+	p.rewritePath(r, match)
 	if p.redirect != nil {
 		if !req.authed {
 			emitAuthDenied(host, r.RemoteAddr)

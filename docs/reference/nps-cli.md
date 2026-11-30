@@ -66,7 +66,17 @@ nps [参数] [子命令]
 
 `update-force` 在已是最新版、甚至当前版本更新时也会重新安装最新版，用来修复损坏的安装。
 
-这两个子命令不读取配置文件，所以配置文件损坏时也能用来换上新版本。Linux 和 macOS 上需要对程序所在目录有写权限，通常用 `sudo`。更新的规则、跨大版本的限制见[运维](/guide/server/operations.md)。
+这两个子命令只为读取 `update_mirrors` 而尝试读配置文件，读不到或有语法错误时忽略它，所以配置文件损坏时也能用来换上新版本。Linux 和 macOS 上需要对程序所在目录有写权限，通常用 `sudo`。更新的规则、跨大版本的限制见[运维](/guide/server/operations.md)。
+
+### 更新下载源
+
+默认先从 GitHub 发布页取更新，失败再试内置的镜像。默认源都不通时，可以在 `nps.conf` 写 `update_mirrors`（npc 用 `-update_mirrors` 参数或配置文件 `[common]` 里的同名键），在默认源之后按顺序追加后备源：
+
+```
+update_mirrors=https://mirror.example.com/nps,https://mirror2.example.com/nps
+```
+
+每个源是一个基础地址（`http://` 或 `https://`），目录结构同 GitHub 发布页：`<基础地址>/channel/manifest.json`（旁边放 `manifest.json.sha256sum`），以及 `<基础地址>/<版本标签>/<文件名>`。后备源不被信任：清单签名和文件摘要照常验证，HTTPS 证书始终验证。写错的地址会被忽略并报警告。`nps.conf` 中的改动无需重启即生效。
 
 ### update-geo
 

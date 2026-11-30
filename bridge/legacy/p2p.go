@@ -31,7 +31,6 @@ type (
 )
 
 const (
-	P2PTransportMode   = control.P2PTransportMode
 	P2PCodeRefused     = control.P2PCodeRefused
 	P2PCodeUnsupported = control.P2PCodeUnsupported
 	P2PCodeOffline     = control.P2PCodeOffline

@@ -245,7 +245,7 @@ func hostFromWire(m *control.Host) (*model.Host, error) {
 	}
 	h := &model.Host{
 		Id: m.Id, Host: m.Host, HeaderChange: m.HeaderChange, RespHeaderChange: m.RespHeaderChange,
-		HostChange: m.HostChange, Location: m.Location, PathRewrite: m.PathRewrite, Remark: m.Remark, Scheme: m.Scheme,
+		HostChange: m.HostChange, Location: m.Location, PathTemplate: m.PathRewrite, Priority: m.Priority, Remark: m.Remark, Scheme: m.Scheme,
 		RedirectURL: m.RedirectURL, HttpsJustProxy: m.HttpsJustProxy, TlsOffload: m.TlsOffload, AutoSSL: m.AutoSSL,
 		CertType: m.CertType, CertHash: m.CertHash, CertFile: m.CertFile, KeyFile: m.KeyFile, NoStore: m.NoStore,
 		IsClose: m.IsClose, AutoHttps: m.AutoHttps, AutoCORS: m.AutoCORS, CompatMode: m.CompatMode,
@@ -263,7 +263,7 @@ func hostToWire(h *model.Host) *control.Host {
 	return &control.Host{
 		UploadLimit: h.UploadLimit, DownloadLimit: h.DownloadLimit,
 		Id: h.Id, Host: h.Host, HeaderChange: h.HeaderChange, RespHeaderChange: h.RespHeaderChange,
-		HostChange: h.HostChange, Location: h.Location, PathRewrite: h.PathRewrite, Remark: h.Remark, Scheme: h.Scheme,
+		HostChange: h.HostChange, Location: h.Location, PathRewrite: h.PathTemplate, Priority: h.Priority, Remark: h.Remark, Scheme: h.Scheme,
 		RedirectURL: h.RedirectURL, HttpsJustProxy: h.HttpsJustProxy, TlsOffload: h.TlsOffload, AutoSSL: h.AutoSSL,
 		CertType: h.CertType, CertHash: h.CertHash, CertFile: h.CertFile, KeyFile: h.KeyFile, NoStore: h.NoStore,
 		IsClose: h.IsClose, AutoHttps: h.AutoHttps, AutoCORS: h.AutoCORS, CompatMode: h.CompatMode,

@@ -4,26 +4,16 @@
             <div class="ibox float-e-margins">
                 <div class="ibox-title">
                     <h5><span id="langtag"></span><span></span></h5>
-                    <div class="ibox-tools">
-                        <a class="collapse-link">
-                            <i class="fa fa-chevron-up"></i>
-                        </a>
-                        <a class="close-link">
-                            <i class="fa fa-times"></i>
-                        </a>
-                    </div>
                 </div>
                 <div class="content">
                     <div class="table-responsive">
                         <div id="toolbar">
-                            {{ if or (not .type) (ne .type "service") }}
-                            <a class="btn btn-primary dim" href="{{.web_base_url}}/index/add?type={{.type}}&client_id={{.client_id}}">
-                                <i class="fa fa-fw fa-lg fa-plus"></i>
-                                <span langtag="word-add"></span>
-                            </a>
+                            {{ if and .type (eq .type "service") }}
+                            <p class="text-muted m-b-none"><span langtag="info-servicelist"></span> <a href="https://d-jy.net/docs/nps/#/guide/tunnels/virtual-backend" target="_blank" rel="noopener" langtag="word-learnmore"></a></p>
+                            {{ else }}
+                            <a class="nps-btn nps-btn-primary" href="{{.web_base_url}}/index/add?type={{.type}}&client_id={{.client_id}}"><i class="fa fa-plus" aria-hidden="true"></i><span langtag="word-add"></span></a>
                             {{ end }}
                         </div>
-                        <table class="table-striped table-hover" data-mobile-responsive="true" id="taskList_table"></table>
                     </div>
                 </div>
                 <div class="ibox-content">
@@ -34,7 +24,7 @@
     </div>
 </div>
 
-<script src="{{.web_base_url}}/static/js/launch-generator.js?v={{.version}}"></script>
+<script src="{{.web_base_url}}/static/js/launch-generator.js?v={{asset "js/launch-generator.js"}}"></script>
 <script>
     {{ $p2p := and .type (eq .type "secret") }}
     var launchBase = {carriers: {{.link_urls}}, primary: {{.bridge_url}}, bin: {{.npc_bin}}, base: {{.web_base_url}}, visitor: {{.visitor_vkey}}};
@@ -42,16 +32,9 @@
     $('#langtag').attr('langtag', 'page-list' + name.replace(/:.*/, "")).next().text(name.split(":")[1])
 
     /*bootstrap table*/
-    function uploadLimitValue(row) {
-        var limit = Number(row.UploadLimit) || 0;
-        var value = limit === 0 ? '<span langtag="word-unlimitedrate"></span>' : limit + ' KB/s';
-        return '<span role="button" tabindex="0" style="cursor:pointer" onclick="submitform(\'clear\', \'{{.web_base_url}}/index/clear\', {\'id\':' + row.Id + ', \'mode\': \'upload_limit\'})" onkeydown="if (event.key === \'Enter\' || event.key === \' \') { event.preventDefault(); this.click(); }">' + value + '</span>';
-    }
-
-    function downloadLimitValue(row) {
-        var limit = Number(row.DownloadLimit) || 0;
-        var value = limit === 0 ? '<span langtag="word-unlimitedrate"></span>' : limit + ' KB/s';
-        return '<span role="button" tabindex="0" style="cursor:pointer" onclick="submitform(\'clear\', \'{{.web_base_url}}/index/clear\', {\'id\':' + row.Id + ', \'mode\': \'download_limit\'})" onkeydown="if (event.key === \'Enter\' || event.key === \' \') { event.preventDefault(); this.click(); }">' + value + '</span>';
+    function rateLimitText(v) {
+        v = Number(v) || 0;
+        return v ? v + ' KB/s' : '<span langtag="word-unlimitedrate"></span>';
     }
 
     // Everything a client reports (kind, name, target) is shown escaped.
@@ -59,21 +42,35 @@
         return 'onkeydown="if (event.key === \'Enter\' || event.key === \' \') { event.preventDefault(); this.click(); }"';
     }
 
+    // entryAddr is where visitors reach a tunnel: its bound listen IP, or
+    // the address npc connects to when it listens on every address.
+    function entryAddr(row) {
+        var ip = row.ServerIp && row.ServerIp !== '0.0.0.0' && row.ServerIp !== '::' ? row.ServerIp : {{.ip}};
+        if (!ip) return String(row.Port);
+        return (ip.indexOf(':') >= 0 ? '[' + ip + ']' : ip) + ':' + row.Port;
+    }
+
     function copyable(v) {
         return '<span role="button" tabindex="0" style="cursor:pointer" onclick="oCopy(this)" ' + copyKeys() + '>' + escapeHtml(v == null ? '' : v) + '</span>';
     }
 
-    // clearFlow wraps a traffic value that clears the traffic counters of the
-    // tunnel (the direct traffic of a point-to-point tunnel included) when
-    // clicked, touched or activated from the keyboard.
-    function clearFlow(row, html) {
-        return '<span role="button" tabindex="0" style="cursor:pointer;white-space:nowrap" onclick="submitform(\'clear\', \'{{.web_base_url}}/index/clear\', {\'id\':' + row.Id + ', \'mode\': \'flow\'})" ' + copyKeys() + '>' + html + '</span>'
-    }
-
-    // actionBtn is a button of the option column that mouse, touch and keyboard can use.
-    function actionBtn(cls, icon, onclick, href) {
-        return '<a role="button" tabindex="0" ' + (href ? 'href="' + href + '" ' : '') + (onclick ? 'onclick="' + onclick + '" ' : '')
-            + 'onkeydown="if (event.key === \'Enter\' || event.key === \' \') { event.preventDefault(); this.click(); }" class="btn btn-outline ' + cls + '"><i class="fa ' + icon + '"></i></a>';
+    // tunnelMenu is the ⋯ menu of a tunnel; start and stop are its switch.
+    function tunnelMenu(row) {
+        var args = {id: row.Id};
+        // what the confirmation names: kind, remark and port
+        var subject = [listText('scheme-' + row.Mode.toLowerCase(), row.Mode), row.Remark, row.Port ? ':' + row.Port : ''].filter(Boolean).join(' · ');
+        return {
+            items: [
+                row.Mode == 'secret' && {icon: 'fa-terminal', label: 'word-startcommand', href: '{{.web_base_url}}/index/launch?id=' + row.Id},
+                {icon: 'fa-eraser', label: 'word-clearflow', act: 'clear'},
+                '-',
+                {icon: 'fa-trash', label: 'word-delete', act: 'delete', danger: true}
+            ],
+            pick: function (act) {
+                if (act === 'clear') submitform('clear', '{{.web_base_url}}/index/clear', {id: row.Id, mode: 'flow'}, null, subject);
+                else if (act === 'delete') submitform('delete', '{{.web_base_url}}/index/del', args, null, subject);
+            }
+        };
     }
 
     var clientScoped = new URLSearchParams(location.search).has('client_id')
@@ -108,7 +105,7 @@
             halign: 'center',
             formatter: function (value, row) {
                 // a backend a client reports has nothing to stop, delete or edit
-                return '<div class="btn-group">' + actionBtn('btn-secondary', 'fa-copy', "copyText('" + escapeHtml(row.Target.TargetStr) + "')") + '</div>'
+                return '<div class="nps-row-actions"><button type="button" class="nps-icon-btn" data-copy="' + escapeHtml(row.Target.TargetStr) + '" onclick="copyText(this.dataset.copy)" langtitle="lg-copy"><i class="fa fa-copy" aria-hidden="true"></i><span class="sr-only" langtag="lg-copy"></span></button></div>'
             }
         }
     ].filter(scopedColumn)
@@ -140,68 +137,45 @@
         pagination: true, //分页
         sidePagination: 'server', //服务器端分页
         pageNumber: 1,
-        pageList: [5, 10, 20, 50, 100, 'all'],
-        cookie: true,
         cookieIdTable: '{{if .type}}{{.type}}{{else}}tunnel{{end}}',
-        cookieStorage: 'localStorage',
-        // Only the layout is kept across visits; a search or page left over
-        // from another list or client would hide rows without notice.
-        cookiesEnabled: ['bs.table.sortOrder', 'bs.table.sortName', 'bs.table.sortPriority', 'bs.table.pageList'],
         detailView: {{ if and .type (eq .type "service") }}false{{ else }}true{{ end }},
         smartDisplay: true, // 智能显示 pagination 和 cardview 等
         onExpandRow: function (index, row, $el) { $('body').setLang('.detail-view'); if (row.Mode == 'secret') LaunchGen.fill(launchBase, 'tunnel', row, $el); },
         onLoadSuccess:function (data) { $('body').setLang('.detail-view'); },
         onPostBody: function (data) { if ($(this)[0].locale != undefined ) $('body').setLang('#table'); },
         detailFormatter: function (index, row, element) {
-            var proxyprotocol = ''
-            if (row.Mode == "tcp" || row.Mode == "udp") {
-                proxyprotocol = '<b langtag="word-proxyprotocoltitle"></b>: <span langtag="word-proxyprotocolv' + row.Target.ProxyProtocol + '"></span>&emsp;'
+            var f = row.Flow, item = detailItem, cols = function (fields) { return npsList.detailColumns('#table', row, index, fields) }
+            var yesNo = function (v) { return '<span langtag="word-' + (v ? 'yes' : 'no') + '"></span>' }
+            var usage = item('word-inletflow', npsLiveValue('Flow.InletFlow', changeunit(f.InletFlow)))
+                + item('word-exportflow', npsLiveValue('Flow.ExportFlow', changeunit(f.ExportFlow)))
+                + item('word-flowlimit', f.FlowLimit ? f.FlowLimit + ' MB' : '<span langtag="word-false"></span>')
+                + item('word-timelimit', timeLimitText(f.TimeLimit))
+                + item('word-maxconnections', Number(row.MaxConn) || 0)
+                + item('word-uploadlimit', rateLimitText(row.UploadLimit))
+                + item('word-downloadlimit', rateLimitText(row.DownloadLimit))
+                // speed and traffic columns the table may hide
+                + cols(['Speed', 'UploadRate', 'DownloadRate', 'DirectFlow', 'TotalFlow', 'ActualFlow', 'FlowRemain', 'TimeRemain', 'NowConn'])
+            var transport = item('word-crypt', '<span langtag="word-' + row.Client.Cnf.Crypt + '"></span>')
+                + item('word-compress', '<span langtag="word-' + row.Client.Cnf.Compress + '"></span>')
+                + (row.Mode == 'secret' ? '' : item('word-ishttp', '<span langtag="word-' + row.IsHttp + '"></span>'))
+            var backend = (row.Mode == 'tcp' || row.Mode == 'udp' ? item('word-proxyprotocoltitle', '<span langtag="word-proxyprotocolv' + row.Target.ProxyProtocol + '"></span>') : '')
+                + cols(['Target.LocalProxy', 'NoRelay'])
+            var destScope = {1: 'word-whitelist', 2: 'word-blacklist'}[Number(row.DestAclMode || 0)] || 'word-disable'
+            var dest = item('word-destacl', '<span langtag="' + destScope + '"></span>')
+            var access = ''
+            if (row.Mode != 'secret') access = accessListDetail(row)
+            if (row.Mode == 'mixProxy') {
+                access += item('word-basicusername', escapeHtml(row.Client.Cnf.U))
+                    + item('word-basicpassword', escapeHtml(row.Client.Cnf.P))
+                    + (row.UserAuth && row.UserAuth.Content ? item('word-auth', '<code class="hl-pre">' + escapeHtml(row.UserAuth.Content) + '</code>') : '')
             }
-            var usage = '<b langtag="word-exportflow"></b>: <span onclick="submitform(\'clear\', \'{{.web_base_url}}/index/clear\', {\'id\':' + row.Id + ', \'mode\': \'flow\'})">' + npsLiveValue('Flow.ExportFlow', changeunit(row.Flow.ExportFlow)) + '</span>&emsp;'
-                + '<b langtag="word-inletflow"></b>: <span onclick="submitform(\'clear\', \'{{.web_base_url}}/index/clear\', {\'id\':' + row.Id + ', \'mode\': \'flow\'})">' + npsLiveValue('Flow.InletFlow', changeunit(row.Flow.InletFlow)) + '</span>&emsp;'
-                + '<b langtag="word-flowlimit"></b>: <span onclick="submitform(\'clear\', \'{{.web_base_url}}/index/clear\', {\'id\':' + row.Id + ', \'mode\': \'flow_limit\'})">' + row.Flow.FlowLimit + 'MB</span>&emsp;'
-                + '<b langtag="word-timelimit"></b>: <span onclick="submitform(\'clear\', \'{{.web_base_url}}/index/clear\', {\'id\':' + row.Id + ', \'mode\': \'time_limit\'})">' + timeLimitText(row.Flow.TimeLimit) + '</span>&emsp;'
-            usage += '<b langtag="word-maxconnections"></b>: <span role="button" tabindex="0" style="cursor:pointer" onclick="submitform(\'clear\', \'{{.web_base_url}}/index/clear\', {\'id\':' + row.Id + ', \'mode\': \'max_conn\'})" onkeydown="if (event.key === \'Enter\' || event.key === \' \') { event.preventDefault(); this.click(); }">' + (Number(row.MaxConn) || 0) + '</span>&emsp;'
-            usage += '<b langtag="word-uploadlimit"></b>: ' + uploadLimitValue(row) + '&emsp;'
-                + '<b langtag="word-downloadlimit"></b>: ' + downloadLimitValue(row) + '&emsp;'
-            var transport = '<b langtag="word-crypt"></b>: <span langtag="word-' + row.Client.Cnf.Crypt + '"></span>&emsp;'
-                + '<b langtag="word-compress"></b>: <span langtag="word-' + row.Client.Cnf.Compress + '"></span>&emsp;'
-                + (row.Mode == "secret" ? '<br/><br>' : '<b langtag="word-ishttp"></b>: <span langtag="word-' + row.IsHttp + '"></span>&emsp;<br/><br>')
-            // Speed and traffic belong to the limits; the overview keeps what has no other place.
-            usage += '<br/><br>' + npsList.detailColumns('#table', row, index, ['Speed', 'UploadRate', 'DownloadRate', 'DirectFlow', 'TotalFlow', 'ActualFlow', 'FlowRemain', 'TimeRemain', 'NowConn'])
-            var backend = proxyprotocol + npsList.detailColumns('#table', row, index, ['Target.LocalProxy', 'NoRelay'])
-            var tmp = resourceDetailSection('section-overview', npsList.detailColumns('#table', row, index, ['HttpProxy', 'Socks5Proxy', 'TargetType', 'Password']))
-                + resourceDetailSection('section-limits', usage)
-                + resourceDetailSection('section-transport', transport)
-                + resourceDetailSection('section-backend', backend)
-            var access = row.Mode != "secret" ? accessListDetail(row) : ''
-            if (row.Mode != "mixProxy") {
-                tmp += resourceDetailSection('section-access', access)
-            }
-            if (row.Mode == "mixProxy") {
-                // 0=off, 1=whitelist, 2=blacklist
-                var destMode = Number(row.DestAclMode || 0)
-                var modeSpan = ''
-                if (destMode === 1) {
-                    modeSpan = '<span langtag="word-whitelist"></span>'
-                } else if (destMode === 2) {
-                    modeSpan = '<span langtag="word-blacklist"></span>'
-                } else {
-                    modeSpan = '<span langtag="word-disable"></span>'
-                }
-                var destAclInfo = '<b langtag="word-destacl"></b>: ' + modeSpan + '&emsp;'
-                return tmp + resourceDetailSection('section-access', access
-                    + '<b langtag="word-basicusername"></b>: ' + escapeHtml(row.Client.Cnf.U) + '&emsp;'
-                    + '<b langtag="word-basicpassword"></b>: ' + escapeHtml(row.Client.Cnf.P) + '&emsp;<br/><br>'
-                    + '<b langtag="word-auth"></b>: ' + escapeHtml(row.UserAuth && row.UserAuth.Content ? row.UserAuth.Content : '') + '&emsp;<br/><br>'
-                    ) + resourceDetailSection('section-destination', destAclInfo)
-            }
-            if (row.Mode == "secret") {
-                var scope = {1: 'word-whitelist', 2: 'word-blacklist'}[Number(row.DestAclMode || 0)] || 'word-disable'
-                return tmp + resourceDetailSection('section-destination', '<b langtag="word-destacl"></b>: <span langtag="' + scope + '"></span>')
-                    + resourceDetailSection('section-commands', LaunchGen.detail(launchBase, 'tunnel', row))
-            }
-            return '<div class="resource-details">' + tmp + '</div>'
+            return detailGrid(detailSection('section-overview', cols(['HttpProxy', 'Socks5Proxy', 'TargetType', 'Password']))
+                + detailSection('section-limits', usage)
+                + detailSection('section-transport', transport)
+                + detailSection('section-backend', backend)
+                + detailSection('section-access', access)
+                + (row.Mode == 'mixProxy' || row.Mode == 'secret' ? detailSection('section-destination', dest) : '')
+                + (row.Mode == 'secret' ? detailSection('section-commands', LaunchGen.detail(launchBase, 'tunnel', row), true) : ''))
         },
         // 表格的列
         columns: {{ if and .type (eq .type "service") }}serviceColumns{{ else }}[
@@ -270,7 +244,7 @@
                 sortable: true, //启用排序
                 formatter: function (value, row, index) {
                     var generated = row.Generated || (row.NoStore && row.Target && String(row.Target.TargetStr).indexOf('service://') === 0)
-                    return copyable(value)
+                    return copyable(row.Mode == 'tcp' || row.Mode == 'udp' ? entryAddr(row) : value)
                         + (row.ServiceDown ? ' <span class="badge badge-danger" langtag="word-servicedown"></span>' : '')
                         + (generated ? ' <span class="badge badge-secondary" langtag="word-generatedtunnel"></span>' : '')
                 }
@@ -318,16 +292,8 @@
                 detail: false, // a column of the table
                 visible: true, //false表示不显示
                 sortable: true, //启用排序
-                formatter: function (value, row, index) {
-                    var btn_group = '<div class="btn-group">'
-                    if (value) {
-                        btn_group += actionBtn('btn-warning', 'fa-pause', 'submitform(\'stop\', \'{{.web_base_url}}/index/stop\', {\'id\':' + row.Id + ', \'mode\': \'http\'})')
-                    } else {
-                        btn_group += actionBtn('btn-primary', 'fa-play', 'submitform(\'start\', \'{{.web_base_url}}/index/start\', {\'id\':' + row.Id + ', \'mode\': \'http\'})')
-                    }
-                    btn_group += '</div>'
-                    return btn_group
-
+                formatter: function (value, row) {
+                    return npsList.statusSwitch(value, '{{.web_base_url}}/index/start', '{{.web_base_url}}/index/stop', {id: row.Id, mode: 'http'})
                 }
             },
             {
@@ -338,15 +304,8 @@
                 detail: false, // a column of the table
                 visible: true, //false表示不显示
                 sortable: true, //启用排序
-                formatter: function (value, row, index) {
-                    var btn_group = '<div class="btn-group">'
-                    if (value) {
-                        btn_group += actionBtn('btn-warning', 'fa-pause', 'submitform(\'stop\', \'{{.web_base_url}}/index/stop\', {\'id\':' + row.Id + ', \'mode\': \'socks5\'})')
-                    } else {
-                        btn_group += actionBtn('btn-primary', 'fa-play', 'submitform(\'start\', \'{{.web_base_url}}/index/start\', {\'id\':' + row.Id + ', \'mode\': \'socks5\'})')
-                    }
-                    btn_group += '</div>'
-                    return btn_group
+                formatter: function (value, row) {
+                    return npsList.statusSwitch(value, '{{.web_base_url}}/index/start', '{{.web_base_url}}/index/stop', {id: row.Id, mode: 'socks5'})
                 }
             },
             {{ end }}
@@ -394,7 +353,7 @@
                 visible: false, //false表示不显示
                 sortable: true, //启用排序
                 formatter: function (value, row, index) {
-                    return clearFlow(row, changeunit(row.Flow.InletFlow))
+                    return '<span style="white-space:nowrap">' + changeunit(row.Flow.InletFlow) + '</span>'
                 }
             },
             {
@@ -405,7 +364,7 @@
                 visible: false, //false表示不显示
                 sortable: true, //启用排序
                 formatter: function (value, row, index) {
-                    return clearFlow(row, changeunit(row.Flow.ExportFlow))
+                    return '<span style="white-space:nowrap">' + changeunit(row.Flow.ExportFlow) + '</span>'
                 }
             },
             {
@@ -420,7 +379,7 @@
                 formatter: function (value, row, index) {
                     if (row.Mode != 'secret') return '-'
                     var flow = row.Flow || {}
-                    return clearFlow(row, changeunit(flow.DirectIn || 0) + ' / ' + changeunit(flow.DirectOut || 0))
+                    return '<span style="white-space:nowrap">' + changeunit(flow.DirectIn || 0) + ' / ' + changeunit(flow.DirectOut || 0) + '</span>'
                 }
             },
             {
@@ -432,7 +391,7 @@
                 visible: {{ if $p2p }}true{{ else }}false{{ end }}, //false表示不显示
                 sortable: true, //启用排序
                 formatter: function (value, row, index) {
-                    return clearFlow(row, changeunit(typeof value === 'number' ? value : row.Flow.InletFlow + row.Flow.ExportFlow))
+                    return '<span style="white-space:nowrap">' + changeunit(typeof value === 'number' ? value : row.Flow.InletFlow + row.Flow.ExportFlow) + '</span>'
                 }
             },
             {
@@ -457,7 +416,7 @@
                     if (row.Flow.FlowLimit === 0) {
                         return '∞'
                     }
-                    return '<span onclick="submitform(\'clear\', \'{{.web_base_url}}/index/clear\', {\'id\':' + row.Id + ', \'mode\': \'flow_limit\'})">' + changeunit(typeof value === 'number' ? value : flowRemain(row.Flow)) + '</span>'
+                    return changeunit(typeof value === 'number' ? value : flowRemain(row.Flow))
                 }
             },
             {
@@ -468,7 +427,7 @@
                 visible: false, //false表示不显示
                 sortable: true, //启用排序
                 formatter: function (value, row, index) {
-                    return '<span onclick="submitform(\'clear\', \'{{.web_base_url}}/index/clear\', {\'id\':' + row.Id + ', \'mode\': \'time_limit\'})">' + getRemainingTime(row.Flow.TimeLimit).formatted + '</span>'
+                    return getRemainingTime(row.Flow.TimeLimit).formatted
                 }
             },
             {
@@ -478,7 +437,7 @@
                 halign: 'center',
                 visible: false,
                 formatter: function (value, row, index) {
-                    return uploadLimitValue(row);
+                    return rateLimitText(row.UploadLimit);
                 }
             },
             {
@@ -488,7 +447,7 @@
                 halign: 'center',
                 visible: false,
                 formatter: function (value, row, index) {
-                    return downloadLimitValue(row);
+                    return rateLimitText(row.DownloadLimit);
                 }
             },
             {
@@ -502,7 +461,7 @@
                     if (value === 0) {
                         return '<span langtag="word-false"></span>'
                     }
-                    return '<span onclick="submitform(\'clear\', \'{{.web_base_url}}/index/clear\', {\'id\':' + row.Id + ', \'mode\': \'flow_limit\'})">' + changeunit(value * 1024 * 1024) + '</span>'
+                    return changeunit(value * 1024 * 1024)
                 }
             },
             {
@@ -516,7 +475,7 @@
                     if (value === "0001-01-01T00:00:00Z") {
                         return '<span langtag="word-false"></span>'
                     }
-                    return '<span onclick="submitform(\'clear\', \'{{.web_base_url}}/index/clear\', {\'id\':' + row.Id + ', \'mode\': \'time_limit\'})">' + value + '</span>'
+                    return value
                 }
             },
             {
@@ -563,12 +522,8 @@
                 detail: false, // a column of the table
                 visible: true, //false表示不显示
                 sortable: true, //启用排序
-                formatter: function (value, row, index) {
-                    if (value) {
-                        return '<span class="badge badge-primary" langtag="word-enabled"></span>'
-                    } else {
-                        return '<span class="badge badge-badge" langtag="word-paused"></span>'
-                    }
+                formatter: function (value, row) {
+                    return npsList.statusSwitch(value, '{{.web_base_url}}/index/start', '{{.web_base_url}}/index/stop', {id: row.Id})
                 }
             },
             {
@@ -617,27 +572,12 @@
                 align: 'center',
                 halign: 'center',
                 visible: true, //false表示不显示
-                formatter: function (value, row, index) {
-                    var btn_group = '<div class="btn-group">'
-                    var idArg = "{'id':" + row.Id + "})"
-                    if (row.Status) {
-                        btn_group += actionBtn('btn-warning', 'fa-pause', "submitform('stop', '{{.web_base_url}}/index/stop', " + idArg)
-                    } else {
-                        btn_group += actionBtn('btn-primary', 'fa-play', "submitform('start', '{{.web_base_url}}/index/start', " + idArg)
-                    }
-                    btn_group += actionBtn('btn-danger', 'fa-trash', "submitform('delete', '{{.web_base_url}}/index/del', " + idArg)
-                    if (row.Mode == 'secret') {
-                        btn_group += actionBtn('btn-secondary', 'fa-terminal', '', '{{.web_base_url}}/index/launch?id=' + row.Id)
-                    }
-                    if (row.Mode) {
-                        btn_group += actionBtn('btn-success', 'fa-edit', '', '{{.web_base_url}}/index/edit?id=' + row.Id)
-                    }
-                    btn_group += '</div>'
-                    return btn_group
+                formatter: function (value, row) {
+                    return npsList.rowActions(row, row.Mode ? '{{.web_base_url}}/index/edit?id=' + row.Id : '')
                 }
             }
         ].filter(scopedColumn){{ end }}
-    }, {key: 'tunnel-{{if .type}}{{.type}}{{else}}all{{end}}'});
+    }, {key: 'tunnel-{{if .type}}{{.type}}{{else}}all{{end}}', rowMenu: tunnelMenu});
     initListLive('tunnel', '{{.web_base_url}}');
     {{ if or (not .type) (ne .type "service") }}
     initListBatch('tunnel', '{{.web_base_url}}');

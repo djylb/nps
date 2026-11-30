@@ -109,6 +109,7 @@ npc [子命令] [参数]
 | 参数 | 默认值 | 取值与说明 |
 | --- | --- | --- |
 | `-dns_server` | `8.8.8.8` | 解析域名用的 DNS 服务器，不可达时使用系统 DNS |
+| `-update_mirrors` | 无 | 更新的后备下载源，逗号分隔的基础地址，写法见[更新下载源](/reference/nps-cli.md?id=更新下载源) |
 | `-ntp_server` | 无 | NTP 服务器，用于校准时间 |
 | `-ntp_interval` | `5` | 分钟。两次 NTP 同步的间隔 |
 | `-timezone` | 无 | 时区，如 `Asia/Shanghai` |

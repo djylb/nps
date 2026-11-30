@@ -27,35 +27,15 @@
                         </div>
                     </div>
                     {{end}}
-                    <div class="ibox-tools">
-                        <a class="collapse-link">
-                            <i class="fa fa-chevron-up"></i>
-                        </a>
-                        <a class="close-link">
-                            <i class="fa fa-times"></i>
-                        </a>
-                    </div>
                 </div>
                 {{if eq true .isAdmin}}
                 <div class="content">
                     <div class="table-responsive">
                         <div id="toolbar">
-                            <div class="list-toolbar-primary">
-                                <a class="btn btn-primary dim" href="{{.web_base_url}}/client/add">
-                                    <i class="fa fa-fw fa-lg fa-plus"></i>
-                                    <span langtag="word-add"></span>
-                                </a>
-                                <a class="btn btn-danger dim" onclick="submitform('clear', '{{.web_base_url}}/client/clear', {'id': 0, 'mode': 'flow'})">
-                                    <i class="fa fa-fw fa-lg fa-eraser"></i>
-                                    <span langtag="word-clearflow"></span>
-                                </a>
-                                <a class="btn btn-warning dim" onclick="triggerVisibleClientPing(this)">
-                                    <i class="fa fa-fw fa-lg fa-signal"></i>
-                                    <span langtag="word-ping"></span>
-                                </a>
-                            </div>
+                            <a class="nps-btn nps-btn-primary" href="{{.web_base_url}}/client/add"><i class="fa fa-plus" aria-hidden="true"></i><span langtag="word-add"></span></a>
+                            <button type="button" class="nps-btn" onclick="triggerVisibleClientPing(this)"><i class="fa fa-signal" aria-hidden="true"></i><span langtag="word-ping"></span></button>
+                            <button type="button" class="nps-btn nps-danger" onclick="submitform('clear', '{{.web_base_url}}/client/clear', {'id': 0, 'mode': 'flow'})"><i class="fa fa-eraser" aria-hidden="true"></i><span langtag="word-clearflowall"></span></button>
                         </div>
-                        <table class="table-striped table-hover" data-mobile-responsive="true" id="taskList_table"></table>
                     </div>
                 </div>
                 {{end}}
@@ -82,12 +62,30 @@
     </div>
 </div>
 
-<script src="{{.web_base_url}}/static/js/launch-generator.js?v={{.version}}"></script>
+<script src="{{.web_base_url}}/static/js/launch-generator.js?v={{asset "js/launch-generator.js"}}"></script>
 <script>
     /*bootstrap table*/
     var launchBase = {carriers: {{.link_urls}}, primary: {{.bridge_url}}, bin: {{.npc_bin}}, base: {{.web_base_url}}, visitor: {{.visitor_vkey}}};
     var shapingEnabled = {{if .shaping_enabled}}true{{else}}false{{end}};
     var hasCommands = {{if or (index .link_urls "tcp") (index .link_urls "tls") (index .link_urls "quic") (index .link_urls "ws") (index .link_urls "wss")}}true{{else}}false{{end}};
+    {{if eq true .isAdmin}}
+    // clientMenu is the ⋯ menu of a client; start and stop are its switch.
+    // The local proxy client (id below 1) cannot be deleted.
+    function clientMenu(row) {
+        return {
+            items: [
+                {icon: 'fa-eraser', label: 'word-clearflow', act: 'clear'},
+                row.Id > 0 && '-',
+                row.Id > 0 && {icon: 'fa-trash', label: 'word-delete', act: 'delete', danger: true}
+            ],
+            pick: function (act) {
+                var subject = 'ID ' + row.Id + (row.Remark ? ' · ' + row.Remark : '');
+                if (act === 'clear') submitform('clear', '{{.web_base_url}}/client/clear', {id: row.Id, mode: 'flow'}, null, subject);
+                else if (act === 'delete') submitform('delete', '{{.web_base_url}}/client/del', {id: row.Id}, null, subject);
+            }
+        };
+    }
+    {{end}}
     npsList.init('#table', {
         toolbar: "#toolbar",
         idField: "Id",
@@ -104,108 +102,64 @@
         pagination: true,//分页
         sidePagination: 'server',//服务器端分页
         pageNumber: 1,
-        pageList: [5, 10, 20, 50, 100, 'all'],
-        cookie: true,
-        cookieIdTable: 'client',
-        cookieStorage: 'localStorage',
-        // Only the layout is kept across visits; a search or page left over
-        // from another list or client would hide rows without notice.
-        cookiesEnabled: ['bs.table.sortOrder', 'bs.table.sortName', 'bs.table.sortPriority', 'bs.table.pageList'],
         detailView: true,
         smartDisplay: true, // 智能显示 pagination 和 cardview 等
         onExpandRow: function (index, row, $el) { $('body').setLang ('.detail-view'); LaunchGen.fill(launchBase, 'client', row, $el); },
         onPostBody: function (data) { if ($(this)[0].locale != undefined) $('body').setLang('#table'); },
         onLoadSuccess: function (res) { showGlobalTraffic(res && res.traffic); },
         detailFormatter: function (index, row, element) {
-            var quotas = '<b langtag="word-maxconnections"></b>: '
-                {{if eq true .isAdmin}}
-                + '<span onclick="submitform(\'clear\', \'{{.web_base_url}}/client/clear\', {\'id\':' + row.Id + ', \'mode\': \'conn_limit\'})">' + row.MaxConn + '</span>'
-                {{else}}
-                + row.MaxConn
-                {{end}}
-                + '&emsp;'
-                + '<b langtag="word-curconnections"></b>: ' + npsLiveValue('NowConn', row.NowConn) + '&emsp;'
-                + '<b langtag="word-flowlimit"></b>: '
-                {{if eq true .isAdmin}}
-                + '<span onclick="submitform(\'clear\', \'{{.web_base_url}}/client/clear\', {\'id\':' + row.Id + ', \'mode\': \'flow_limit\'})">' + row.Flow.FlowLimit + '</span>'
-                {{else}}
-                + row.Flow.FlowLimit
-                {{end}}
-                + 'MB&emsp;'
-                + '<b langtag="word-timelimit"></b>: '
-                {{if eq true .isAdmin}}
-                + '<span onclick="submitform(\'clear\', \'{{.web_base_url}}/client/clear\', {\'id\':' + row.Id + ', \'mode\': \'time_limit\'})">' + timeLimitText(row.Flow.TimeLimit) + '</span>'
-                {{else}}
-                + timeLimitText(row.Flow.TimeLimit)
-                {{end}}
-                + '&emsp;'
-                + '<b langtag="word-ratelimit"></b>: '
-                {{if eq true .isAdmin}}
-                + '<span onclick="submitform(\'clear\', \'{{.web_base_url}}/client/clear\', {\'id\':' + row.Id + ', \'mode\': \'rate_limit\'})">' + row.RateLimit + '</span>'
-                {{else}}
-                + row.RateLimit
-                {{end}}
-                + 'KB/s&emsp;'
-                + '<b langtag="word-maxtunnels"></b>: '
-                {{if eq true .isAdmin}}
-                + '<span onclick="submitform(\'clear\', \'{{.web_base_url}}/client/clear\', {\'id\':' + row.Id + ', \'mode\': \'tunnel_limit\'})">' + row.MaxTunnelNum + '</span>'
-                {{else}}
-                + row.MaxTunnelNum
-                {{end}}
-                + '&emsp;<br/><br/>'
-            var status = '<b langtag="word-createtime"></b>: ' + row.CreateTime + '&emsp;'
-                + '<b langtag="word-lastonlinetime"></b>: ' + npsLiveValue('LastOnlineTime', row.LastOnlineTime) + '&emsp;'
-                + '<b langtag="word-address"></b>: <span onclick="oCopy(this)">' + row.Addr + '</span>&emsp;'
-                + '<b langtag="word-localaddress"></b>: <span onclick="oCopy(this)">' + escapeHtml(row.LocalAddr || '—') + '</span>&emsp;'
-                + (row.Link ? '<b langtag="word-pipes"></b>: ' + npsLiveValue('Link.Pipes', escapeHtml(row.Link.Pipes || '—')) + '&emsp;' : '')
-                + (row.Link ? '<b langtag="word-schedulerup"></b>: <span langtag="' + schedulerUpTag(row.Cnf && row.Cnf.SchedulerUp) + '"></span>&emsp;' : '')
-                + '<br/><br/>'
-            if (row.Link) status += '<div data-live-field="Link.PipeList">' + npsPipesHTML(row.Link.PipeList) + '</div>'
-            status += '<div data-live-field="ConnectionHistory">' + npsHistoryHTML(row.ConnectionHistory) + '</div><br/>'
+            var item = detailItem
+            var quotas = item('word-maxconnections', row.MaxConn)
+                + item('word-curconnections', npsLiveValue('NowConn', row.NowConn))
+                + item('word-flowlimit', row.Flow.FlowLimit + ' MB')
+                + item('word-timelimit', timeLimitText(row.Flow.TimeLimit))
+                + item('word-ratelimit', row.RateLimit + ' KB/s')
+                + item('word-maxtunnels', row.MaxTunnelNum)
+            var status = item('word-createtime', escapeHtml(row.CreateTime))
+                + item('word-lastonlinetime', npsLiveValue('LastOnlineTime', row.LastOnlineTime))
+                + item('word-address', '<span role="button" tabindex="0" style="cursor:pointer" onclick="oCopy(this)">' + npsLiveValue('Addr', escapeHtml(row.Addr || '—')) + '</span>')
+                + item('word-localaddress', '<span role="button" tabindex="0" style="cursor:pointer" onclick="oCopy(this)">' + npsLiveValue('LocalAddr', escapeHtml(row.LocalAddr || '—')) + '</span>')
+                + (row.Link ? item('word-pipes', npsLiveValue('Link.Pipes', escapeHtml(row.Link.Pipes || '—')))
+                    + item('word-schedulerup', '<span langtag="' + schedulerUpTag(row.Cnf && row.Cnf.SchedulerUp) + '"></span>')
+                    + item('word-injectrejects', npsLiveValue('Link.InjectRejects', row.Link.InjectRejects || 0)) : '')
+            var links = (row.Link ? '<div data-live-field="Link.PipeList">' + npsPipesHTML(row.Link.PipeList) + '</div>' : '')
+                + '<div data-live-field="ConnectionHistory">' + npsHistoryHTML(row.ConnectionHistory) + '</div>'
             var account = ''
             if (row.WebUserName || row.WebPassword) {
-                account += '<b langtag="word-webusername"></b>: ' + escapeHtml(row.WebUserName) + '&emsp;'
-                + '<b langtag="word-webpassword"></b>: ' + escapeHtml(row.WebPassword) + '&emsp;'
+                account += item('word-webusername', escapeHtml(row.WebUserName))
+                    + item('word-webpassword', escapeHtml(row.WebPassword))
             }
             if (row.WebUserName && row.WebTotpSecret) {
-                account += '<b langtag="word-webtotpsecret"></b>: <span class="btn btn-primary btn-sm" data-url="{{.web_base_url}}/client/qr?account=' + encodeURIComponent(row.WebUserName) + '&amp;secret=' + encodeURIComponent(row.WebTotpSecret) + '" style="cursor: pointer;" onclick="showQr(this)">' + escapeHtml(row.WebTotpSecret) + '</span>&emsp;'
+                account += item('word-webtotpsecret', '<span class="btn btn-primary btn-sm" data-url="{{.web_base_url}}/client/qr?account=' + encodeURIComponent(row.WebUserName) + '&amp;secret=' + encodeURIComponent(row.WebTotpSecret) + '" style="cursor: pointer;" onclick="showQr(this)">' + escapeHtml(row.WebTotpSecret) + '</span>')
             }
-            var access = '<b langtag="word-connectbyconfig"></b>: <span langtag="word-' + row.ConfigConnAllow + '"></span>&emsp;<br/><br/>' + accessListDetail(row)
+            var access = item('word-connectbyconfig', '<span langtag="word-' + row.ConfigConnAllow + '"></span>') + accessListDetail(row)
             if (row.Cnf.U || row.Cnf.P) {
-                access += '<b langtag="word-basicusername"></b>: ' + escapeHtml(row.Cnf.U) + '&emsp;'
-                + '<b langtag="word-basicpassword"></b>: ' + escapeHtml(row.Cnf.P) + '&emsp;<br/><br/>'
+                access += item('word-basicusername', escapeHtml(row.Cnf.U)) + item('word-basicpassword', escapeHtml(row.Cnf.P))
             }
-            var transport = '<b langtag="word-crypt"></b>: <span langtag="word-' + row.Cnf.Crypt + '"></span>&emsp;'
+            var transport = item('word-crypt', '<span langtag="word-' + row.Cnf.Crypt + '"></span>')
                 // the inner encryption of the online sessions, shown only with crypt on
-                + (row.Cnf.Crypt && row.Link && row.Link.Records && row.Link.Records.length ? '<b langtag="word-recordmode"></b>: ' + row.Link.Records.map(function (m) {
+                + (row.Cnf.Crypt && row.Link && row.Link.Records && row.Link.Records.length ? item('word-recordmode', row.Link.Records.map(function (m) {
                     return /^(sealed|bound|trusted)$/.test(m) ? '<span langtag="word-record-' + m + '"></span>' : escapeHtml(m);
-                }).join(' + ') + '&emsp;' : '')
-                + '<b langtag="word-compress"></b>: ' + (row.Cnf.Compress ? (row.Cnf.CompressAlg ? row.Cnf.CompressAlg : 'snappy') : '<span langtag="word-compressoff"></span>') + '&emsp;'
-                + '<br/><br/>'
-            var shaped = ''
+                }).join(' + ')) : '')
+                + item('word-compress', row.Cnf.Compress ? escapeHtml(row.Cnf.CompressAlg || 'snappy') : '<span langtag="word-compressoff"></span>')
             if (shapingEnabled && row.Cnf && row.Cnf.Shaping) {
                 var st = row.Shaped
-                shaped = '<b langtag="word-shapingstats"></b>: '
-                    + '<b langtag="word-shapingactive"></b> <span langtag="word-' + (st ? 'yes' : 'no') + '"></span>&emsp;'
+                transport += item('word-shapingactive', '<span langtag="word-' + (st ? 'yes' : 'no') + '"></span>')
                 if (st) {
-                    shaped += '<b langtag="word-shapingwire"></b> ' + changeunit(st.Wire || 0) + '&emsp;'
-                        + '<b langtag="word-shapingstall"></b> ' + (st.StallMs || 0) + ' ms&emsp;'
-                        + '<b langtag="word-shapinginjected"></b> ' + (st.Injected || 0) + '&emsp;'
-                        + '<b langtag="word-shapingfaults"></b> ' + (st.Faults || 0) + '&emsp;'
+                    transport += item('word-shapingwire', changeunit(st.Wire || 0))
+                        + item('word-shapingstall', (st.StallMs || 0) + ' ms')
+                        + item('word-shapinginjected', st.Injected || 0)
+                        + item('word-shapingfaults', st.Faults || 0)
                 }
-                shaped += '<br/><br/>'
             }
-            transport += shaped
-            var commands = LaunchGen.detail(launchBase, 'client', row)
-            return '<div class="resource-details">'
-                + resourceDetailSection('section-overview', npsList.detailColumns('#table', row, index, ['Mode', 'VerifyKey', 'Status', 'UploadRate', 'DownloadRate', 'InletFlow', 'ExportFlow', 'ActualFlow', 'FlowRemain', 'TimeRemain']))
-                + resourceDetailSection('section-status', status)
-                + resourceDetailSection('section-commands', commands)
-                + resourceDetailSection('section-quotas', quotas)
-                + resourceDetailSection('section-transport', transport)
-                + resourceDetailSection('section-access', access)
-                + resourceDetailSection('section-webaccount', account)
-                + '</div>'
+            return detailGrid(detailSection('section-overview', npsList.detailColumns('#table', row, index, ['Mode', 'VerifyKey', 'Status', 'UploadRate', 'DownloadRate', 'InletFlow', 'ExportFlow', 'ActualFlow', 'FlowRemain', 'TimeRemain']))
+                + detailSection('section-status', status)
+                + detailSection('section-quotas', quotas)
+                + detailSection('section-transport', transport)
+                + detailSection('section-access', access)
+                + detailSection('section-webaccount', account)
+                + detailSection('section-connections', links, true)
+                + detailSection('section-commands', LaunchGen.detail(launchBase, 'client', row), true))
         },
         //表格的列
         columns: [
@@ -288,6 +242,48 @@
                 }
             },
             {
+                field: 'PipeHealth',
+                title: '<span langtag="word-pipehealth"></span>',
+                halign: 'center',
+                visible: false,//false表示不显示
+                formatter: function (value, row) { return npsPipeCell(row, 'Health') }
+            },
+            {
+                field: 'PipeLoss',
+                title: '<span langtag="word-pipeloss"></span>',
+                halign: 'center',
+                visible: false,//false表示不显示
+                formatter: function (value, row) { return npsPipeCell(row, 'Loss') }
+            },
+            {
+                field: 'PipeQDelay',
+                title: '<span langtag="word-pipeqdelay"></span>',
+                halign: 'center',
+                visible: false,//false表示不显示
+                formatter: function (value, row) { return npsPipeCell(row, 'QDelay') }
+            },
+            {
+                field: 'PipePeerRx',
+                title: '<span langtag="word-pipepeerrx"></span>',
+                halign: 'center',
+                visible: false,//false表示不显示
+                formatter: function (value, row) { return npsPipeCell(row, 'PeerRx') }
+            },
+            {
+                field: 'PipeHeld',
+                title: '<span langtag="word-pipeheld"></span>',
+                halign: 'center',
+                visible: false,//false表示不显示
+                formatter: function (value, row) { return npsPipeCell(row, 'Held') }
+            },
+            {
+                field: 'PipeIdle',
+                title: '<span langtag="word-pipeidle"></span>',
+                halign: 'center',
+                visible: false,//false表示不显示
+                formatter: function (value, row) { return npsPipeCell(row, 'Idle') }
+            },
+            {
                 field: 'LocalAddr',//域值
                 title: '<span langtag="word-localaddress"></span>',//标题
                 halign: 'center',
@@ -341,7 +337,7 @@
                 sortable: true,//启用排序
                 formatter: function (value, row, index) {
                     {{if eq true .isAdmin}}
-                    return '<span onclick="submitform(\'clear\', \'{{.web_base_url}}/client/clear\', {\'id\':' + row.Id + ', \'mode\': \'flow\'})">' + changeunit(row.Flow.InletFlow) + '</span>'
+                    return changeunit(row.Flow.InletFlow)
                     {{else}}
                     return changeunit(row.Flow.InletFlow)
                     {{end}}
@@ -355,7 +351,7 @@
                 sortable: true,//启用排序
                 formatter: function (value, row, index) {
                     {{if eq true .isAdmin}}
-                    return '<span onclick="submitform(\'clear\', \'{{.web_base_url}}/client/clear\', {\'id\':' + row.Id + ', \'mode\': \'flow\'})">' + changeunit(row.Flow.ExportFlow) + '</span>'
+                    return changeunit(row.Flow.ExportFlow)
                     {{else}}
                     return changeunit(row.Flow.ExportFlow)
                     {{end}}
@@ -369,7 +365,7 @@
                 sortable: true,//启用排序
                 formatter: function (value, row, index) {
                     {{if eq true .isAdmin}}
-                    return '<span onclick="submitform(\'clear\', \'{{.web_base_url}}/client/clear\', {\'id\':' + row.Id + ', \'mode\': \'flow\'})">' + changeunit(typeof value === 'number' ? value : row.Flow.InletFlow + row.Flow.ExportFlow) + '</span>'
+                    return changeunit(typeof value === 'number' ? value : row.Flow.InletFlow + row.Flow.ExportFlow)
                     {{else}}
                     return changeunit(typeof value === 'number' ? value : row.Flow.InletFlow + row.Flow.ExportFlow)
                     {{end}}
@@ -397,7 +393,7 @@
                         return '∞'
                     }
                     {{if eq true .isAdmin}}
-                    return '<span onclick="submitform(\'clear\', \'{{.web_base_url}}/client/clear\', {\'id\':' + row.Id + ', \'mode\': \'flow_limit\'})">' + changeunit(typeof value === 'number' ? value : flowRemain(row.Flow, true)) + '</span>'
+                    return changeunit(typeof value === 'number' ? value : flowRemain(row.Flow, true))
                     {{else}}
                     return changeunit(typeof value === 'number' ? value : flowRemain(row.Flow, true))
                     {{end}}
@@ -411,7 +407,7 @@
                 sortable: true,//启用排序
                 formatter: function (value, row, index) {
                     {{if eq true .isAdmin}}
-                    return '<span onclick="submitform(\'clear\', \'{{.web_base_url}}/client/clear\', {\'id\':' + row.Id + ', \'mode\': \'time_limit\'})">' + getRemainingTime(row.Flow.TimeLimit).formatted + '</span>'
+                    return getRemainingTime(row.Flow.TimeLimit).formatted
                     {{else}}
                     return getRemainingTime(row.Flow.TimeLimit).formatted
                     {{end}}
@@ -428,7 +424,7 @@
                         return '<span langtag="word-false"></span>'
                     }
                     {{if eq true .isAdmin}}
-                    return '<span onclick="submitform(\'clear\', \'{{.web_base_url}}/client/clear\', {\'id\':' + row.Id + ', \'mode\': \'flow_limit\'})">' + changeunit(value * 1024 * 1024) + '</span>'
+                    return changeunit(value * 1024 * 1024)
                     {{else}}
                     return changeunit(value * 1024 * 1024)
                     {{end}}
@@ -445,7 +441,7 @@
                         return '<span langtag="word-false"></span>'
                     }
                     {{if eq true .isAdmin}}
-                    return '<span onclick="submitform(\'clear\', \'{{.web_base_url}}/client/clear\', {\'id\':' + row.Id + ', \'mode\': \'time_limit\'})">' + value + '</span>'
+                    return value
                     {{else}}
                     return value
                     {{end}}
@@ -466,15 +462,15 @@
                 title: '<span langtag="word-status"></span>',//内容
                 align: 'center',
                 halign: 'center',
-                detail: false, // the pause/start button shows it too
+                detail: false, // a column of the table
                 visible: true,//false表示不显示
                 sortable: true,//启用排序
-                formatter: function (value, row, index) {
-                    if (value) {
-                        return '<span class="badge badge-primary" langtag="word-open"></span>'
-                    } else {
-                        return '<span class="badge badge-badge" langtag="word-close"></span>'
-                    }
+                formatter: function (value, row) {
+                    {{if eq true .isAdmin}}
+                    return npsList.statusSwitch(value, '{{.web_base_url}}/client/changestatus', '{{.web_base_url}}/client/changestatus', {id: row.Id, status: 1}, {id: row.Id, status: 0})
+                    {{else}}
+                    return '<span class="badge ' + (value ? 'badge-primary" langtag="word-enabled"' : 'badge-badge" langtag="word-paused"') + '></span>'
+                    {{end}}
                 }
             },
             {
@@ -495,7 +491,9 @@
                         {{end}}
                         return html + '</span>'
                     } else {
-                        return '<span class="badge badge-badge" langtag="word-offline"></span>'
+                        return '<span style="white-space:nowrap;"><span class="badge badge-badge" langtag="word-offline"></span>'
+                            + (row.Id > 0 ? ' <a class="btn btn-outline btn-primary btn-xs client-launch-btn" style="min-width:32px;min-height:32px;padding:2px 6px;vertical-align:middle;" href="{{.web_base_url}}/client/launch?id=' + row.Id + '" langtitle="word-startcommand"><i class="fa fa-terminal" aria-hidden="true"></i><span class="sr-only" langtag="word-startcommand"></span></a>' : '')
+                            + '</span>'
                     }
                 }
             },
@@ -506,13 +504,13 @@
                 halign: 'center',
                 visible: true,
                 formatter: function (value, row, index) {
-                    return '<div class="btn-group">'
+                    return '<div class="nps-row-actions">'
                         + '<a href="{{.web_base_url}}/index/all?client_id=' + row.Id
-                        + '" class="btn btn-outline btn-primary list-entry-btn" langtitle="word-tunnel"><i class="fa fa-exchange-alt" aria-hidden="true"></i><span class="sr-only" langtag="word-tunnel"></span></a>'
+                        + '" class="nps-icon-btn" langtitle="word-tunnel"><i class="fa fa-exchange-alt" aria-hidden="true"></i><span class="sr-only" langtag="word-tunnel"></span></a>'
                         + '<a href="{{.web_base_url}}/index/hostlist?client_id=' + row.Id
-                        + '" class="btn btn-outline btn-info list-entry-btn" langtitle="word-host"><i class="fa fa-globe" aria-hidden="true"></i><span class="sr-only" langtag="word-host"></span></a>'
+                        + '" class="nps-icon-btn" langtitle="word-host"><i class="fa fa-globe" aria-hidden="true"></i><span class="sr-only" langtag="word-host"></span></a>'
                         + '<a href="{{.web_base_url}}/client/launch?id=' + row.Id
-                        + '" class="btn btn-outline btn-secondary list-entry-btn" langtitle="word-startcommand"><i class="fa fa-terminal" aria-hidden="true"></i><span class="sr-only" langtag="word-startcommand"></span></a>'
+                        + '" class="nps-icon-btn" langtitle="word-startcommand"><i class="fa fa-terminal" aria-hidden="true"></i><span class="sr-only" langtag="word-startcommand"></span></a>'
                         + '</div>'
                 }
             },
@@ -522,30 +520,12 @@
                 align: 'center',
                 halign: 'center',
                 visible: true,//false表示不显示
-                formatter: function (value, row, index) {
-                    btn_group = '<div class="btn-group">'
-
-                    {{if eq true .isAdmin}}
-                    if (row.Status) {
-                        btn_group += '<a onclick="submitform(\'stop\', \'{{.web_base_url}}/client/changestatus\', {\'id\':' + row.Id
-                        btn_group += ', \'status\': 0})" class="btn btn-outline btn-warning"><i class="fa fa-pause"></i></a>'
-                    } else {
-                        btn_group += '<a onclick="submitform(\'start\', \'{{.web_base_url}}/client/changestatus\', {\'id\':' + row.Id
-                        btn_group += ', \'status\': 1})" class="btn btn-outline btn-primary"><i class="fa fa-play"></i></a>'
-                    }
-                    if (row.Id > 0) {
-                        btn_group += '<a onclick="submitform(\'delete\', \'{{.web_base_url}}/client/del\', {\'id\':' + row.Id
-                        btn_group += '})" class="btn btn-outline btn-danger"><i class="fa fa-trash"></i></a>'
-                    }
-                    {{end}}
-
-                    btn_group += '<a href="{{.web_base_url}}/client/edit?id=' + row.Id
-                    btn_group += '" class="btn btn-outline btn-success"><i class="fa fa-edit"></i></a></div>'
-                    return btn_group
+                formatter: function (value, row) {
+                    return npsList.rowActions(row, '{{.web_base_url}}/client/edit?id=' + row.Id)
                 }
             }
         ]
-    }, {key: 'client'});
+    }, {key: 'client'{{if eq true .isAdmin}}, rowMenu: clientMenu{{end}}});
     initListLive('client', '{{.web_base_url}}');
     {{if eq true .isAdmin}}
     initListBatch('client', '{{.web_base_url}}');

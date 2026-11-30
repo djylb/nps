@@ -44,6 +44,10 @@ const (
 	// ServerHealthMinVersion is the oldest client release that acts on health
 	// groups. Older clients treat them as a broken stream and reconnect.
 	ServerHealthMinVersion = "0.35.0"
+	// PathTemplateMinVersion is the oldest client release whose hosts carry
+	// path_rewrite as a template; older ones send the replacement of the
+	// location, which the server converts.
+	PathTemplateMinVersion = "0.35.7"
 )
 
 // Version returns the version string of index, the latest for one out of range.
@@ -113,6 +117,8 @@ type Capabilities struct {
 	RemoteUpdate bool
 	// ServerHealth: the client runs the health checks the server gives it.
 	ServerHealth bool
+	// PathTemplate: the path_rewrite of the client's hosts is a template.
+	PathTemplate bool
 }
 
 // Caps returns what a peer announcing protocol index and client version speaks.
@@ -134,6 +140,7 @@ func Caps(index int, clientVersion string) Capabilities {
 		P2P:             index >= P2PMinIndex && CompareVersions(clientVersion, P2PMinVersion) >= 0,
 		RemoteUpdate:    CompareVersions(clientVersion, RemoteUpdateMinVersion) >= 0,
 		ServerHealth:    CompareVersions(clientVersion, ServerHealthMinVersion) >= 0,
+		PathTemplate:    CompareVersions(clientVersion, PathTemplateMinVersion) >= 0,
 	}
 }
 

@@ -19,7 +19,6 @@ import (
 	"github.com/quic-go/quic-go/http3"
 	"github.com/zmuxio/zmux-go"
 	"github.com/zmuxio/zmux-go/zmuxhttp"
-	"github.com/zmuxio/zmux-go/zmuxws"
 )
 
 // httpPairField is the request field that pairs the two halves of a split
@@ -67,7 +66,7 @@ func (a *Acceptor) exchangeHandler(f coreapi.Forwarding) (*zmuxhttp.ExchangeHand
 	return a.exchange.h, a.exchange.err
 }
 
-// attempts returns what Dial and the redial go through for cands: every
+// attempts returns what Dial and the session's controller go through for cands: every
 // (version, kind) of an http candidate, the candidate last good first.
 func (d *Dialer) attempts(cands []connprofile.Candidate) []connprofile.Candidate {
 	all := connprofile.Attempts(cands)
@@ -379,6 +378,8 @@ func (d *Dialer) dialHTTP(ctx context.Context, c connprofile.Candidate) (carrier
 		if p, err = (zmuxhttp.Streaming{Client: d.h3Client(c), URL: h3URL(c)}).Pipe(ctx, zmux.DirectionBidirectional); err != nil {
 			return carrier{}, err
 		}
+		// the kind the server sees, and the attempt's controller candidate
+		p.Carrier = zmux.CarrierHTTP3
 		return carrier{pipe: p, secure: true}, nil
 	case connprofile.KindStreaming:
 		p, err = endWithConn(ctx, func(ctx context.Context) (zmux.PipeIO, error) {
@@ -398,107 +399,4 @@ func (d *Dialer) dialHTTP(ctx context.Context, c connprofile.Candidate) (carrier
 		return carrier{}, err
 	}
 	return carrier{pipe: p}, nil
-}
-
-// httpMode is the zmux mode of the pipes of an http candidate in a
-// multi-pipe session (§14): zmux chooses the kind, stable first, and caches
-// the failures. Its pipes never ask for Bound (§3.2).
-func (d *Dialer) httpMode(m connprofile.Candidate) (zmux.CarrierChoice, error) {
-	var cands []zmux.Candidate
-	seen := map[string]bool{}
-	for _, a := range m.Attempts() {
-		k := a.Kinds[0]
-		if seen[k] {
-			continue
-		}
-		seen[k] = true
-		switch k {
-		case connprofile.KindWebSocket:
-			cd := &captureDialer{dial: d.cfg.Dial}
-			scheme := map[string]string{"http": "ws", "https": "wss"}[m.Carrier]
-			tlsCfg := &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12, ServerName: serverName(m), ClientSessionCache: d.tlsCache}
-			protocols := []string{zmuxws.NoSubprotocol}
-			if m.Subprotocol != "" {
-				protocols = []string{m.Subprotocol}
-			}
-			o := &zmuxws.DialOptions{Protocols: protocols, TLSConfig: tlsCfg, MaxRedirects: -1, Dialer: cd}
-			if m.Host != "" {
-				o.Header = http.Header{"Host": {m.Host}}
-			}
-			cands = append(cands, zmuxws.Candidate(scheme+"://"+m.Addr+m.Path, o))
-		case connprofile.KindStreaming:
-			sc := zmuxhttp.Streaming{Client: httpClient(d.httpTransport(m, m.HTTP)), URL: httpURL(m)}.Candidate()
-			dial := sc.Dial
-			sc.Dial = func(ctx context.Context, cred zmux.CarrierCredential) (zmux.PipeIO, error) {
-				return endWithConn(ctx, func(ctx context.Context) (zmux.PipeIO, error) { return dial(ctx, cred) })
-			}
-			cands = append(cands, sc)
-		case connprofile.KindSplit:
-			cands = append(cands, zmuxhttp.Split{Client: httpClient(d.httpTransport(m, m.HTTP)), URL: httpURL(m), PairField: httpPairField}.Candidate())
-		case connprofile.KindHTTP3:
-			h3 := zmuxhttp.Streaming{Client: d.h3Client(m), URL: h3URL(m)}.Candidate()
-			h3.Kind = zmux.CarrierHTTP3
-			cands = append(cands, h3)
-		case connprofile.KindExchange:
-			ex, err := d.exchange(m)
-			if err != nil {
-				return zmux.CarrierChoice{}, err
-			}
-			cands = append(cands, ex.Candidate())
-		}
-	}
-	return zmux.AutoChoice(cands...), nil
-}
-
-// maintainHTTP keeps the pipes of the http member m by its mode. A pipe the
-// session started on is outside the pool, which cannot adopt it: once a pipe
-// of the pool stands it is retired, make before break.
-func (s *clientSession) maintainHTTP(ctx context.Context, m connprofile.Candidate, o zmux.PipeOptions, boot bool) {
-	mode, err := s.d.httpMode(m)
-	if err != nil {
-		log.Debug("pipe pool not started", "carrier", m.Carrier, "err", err)
-		return
-	}
-	s.d.mu.Lock()
-	pl := choose(s.d.record, false, false)
-	s.d.mu.Unlock()
-	o.RecordMode = zmux.Set(pl.mode)
-	var first *zmux.Pipe
-	if pipes := s.zc.Pipes(); boot && len(pipes) > 0 {
-		first = pipes[0]
-	}
-	pool := zmux.PipePool{Count: m.Count, Options: o, Choice: mode,
-		ChoicePolicy: &zmux.CarrierChoicePolicy{Cache: &s.d.kinds, Key: m.Key(), TimerMin: 3 * time.Second, TimerMax: 5 * time.Second}}
-	s.wg.Go(func() {
-		if err := s.zc.MaintainPipes(ctx, pool); err != nil && ctx.Err() == nil {
-			log.Debug("pipe pool ended", "carrier", m.Carrier, "err", err)
-		}
-	})
-	if first != nil {
-		s.wg.Go(func() { s.retire(ctx, first, m) })
-	}
-}
-
-// retire closes first once another pipe of m is usable.
-func (s *clientSession) retire(ctx context.Context, first *zmux.Pipe, m connprofile.Candidate) {
-	t := time.NewTicker(200 * time.Millisecond)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
-		for _, p := range s.zc.Pipes() {
-			st, ok := p.Stats()
-			if !ok || p == first || st.Label != m.Key() || !st.PeerAttached || st.Outbound != zmux.OutboundActive || !st.ProbationUntil.IsZero() {
-				continue
-			}
-			_ = first.Close()
-			return
-		}
-		if _, ok := first.Stats(); !ok {
-			return
-		}
-	}
 }

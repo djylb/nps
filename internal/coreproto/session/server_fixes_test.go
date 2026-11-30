@@ -111,6 +111,8 @@ func TestPipeRefusedByAdmission(t *testing.T) {
 
 type countLimiter struct{ n *atomic.Int64 }
 
+func (countLimiter) MaxBurstBytes() int64 { return -1 }
+
 func (l countLimiter) Acquire(_ context.Context, _, m int64) (int64, error) {
 	l.n.Add(m)
 	return m, nil
@@ -257,12 +259,12 @@ func newStallConn(ip string, port int) *stallConn {
 
 func TestStallLimits(t *testing.T) {
 	for name, cfg := range map[string]struct {
-		total, source int
 		second        *stallConn
+		total, source int
 	}{
-		"global":          {1, 8, newStallConn("10.0.0.2", 1)},
-		"per source":      {8, 1, newStallConn("10.0.0.1", 2)},
-		"per ipv6 prefix": {8, 1, nil},
+		"global":          {second: newStallConn("10.0.0.2", 1), total: 1, source: 8},
+		"per source":      {second: newStallConn("10.0.0.1", 2), total: 8, source: 1},
+		"per ipv6 prefix": {second: nil, total: 8, source: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := start(t, "tcp", rec(1, "k", true))

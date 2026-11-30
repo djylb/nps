@@ -274,6 +274,18 @@ func (s *Server) ListHosts(start, length, clientId int, search, sortField, order
 	case "speed", "upload_rate", "download_rate", "Speed", "UploadRate", "DownloadRate":
 		sortCurrentRates(list, sortField, order)
 
+	case "route":
+		// grouped by host name, each group in its effective order
+		ranks := s.db.RouteViews(list)
+		desc := order == "desc"
+		sort.SliceStable(list, func(i, j int) bool {
+			a, b := model.NormalizeHostName(list[i].Host), model.NormalizeHostName(list[j].Host)
+			if a != b {
+				return (a < b) != desc
+			}
+			return ranks[list[i].Id].Rank < ranks[list[j].Id].Rank
+		})
+
 	case "Id":
 		if order == "asc" {
 			sort.SliceStable(list, func(i, j int) bool { return list[i].Id < list[j].Id })
@@ -337,11 +349,11 @@ func (s *Server) ListHosts(start, length, clientId int, search, sortField, order
 			sort.SliceStable(list, func(i, j int) bool { return list[i].Location > list[j].Location })
 		}
 
-	case "PathRewrite":
+	case "PathTemplate":
 		if order == "asc" {
-			sort.SliceStable(list, func(i, j int) bool { return views[list[i]].PathRewrite < views[list[j]].PathRewrite })
+			sort.SliceStable(list, func(i, j int) bool { return views[list[i]].PathTemplate < views[list[j]].PathTemplate })
 		} else {
-			sort.SliceStable(list, func(i, j int) bool { return views[list[i]].PathRewrite > views[list[j]].PathRewrite })
+			sort.SliceStable(list, func(i, j int) bool { return views[list[i]].PathTemplate > views[list[j]].PathTemplate })
 		}
 
 	case "CertType":

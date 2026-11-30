@@ -18,9 +18,11 @@ import (
 	"github.com/djylb/nps/lib/logevent"
 	"github.com/djylb/slogx"
 
+	"github.com/djylb/nps/lib/clock"
 	"github.com/djylb/nps/lib/runenv"
 	"github.com/djylb/nps/lib/version"
 	"github.com/djylb/selfupdate"
+	"github.com/djylb/selfupdate/releasesrc"
 	"github.com/shirou/gopsutil/v4/process"
 )
 
@@ -53,35 +55,63 @@ var cdnRepos = []string{
 	"https://testingcf.jsdelivr.net/gh/djylb/",
 }
 
-// mirrorSource reads artifacts, listed by their release URL, from the same tag
-// of the mirror repository. The manifest comes from a branch instead: files of a tag
-// are cached for good, so a renewed manifest would never reach the clients.
-type mirrorSource struct {
-	selfupdate.HTTPSource
+// updateSite locates the update manifest: the release site, and the base of
+// each mirror of the repositories on GitHub. Tests replace it with a local
+// server.
+type updateSite struct {
+	// release is the release site of the primary source.
+	release releasesrc.Endpoints
+	// mirrors are the repository bases of the mirrors, each ending in "/".
+	mirrors []string
+	// extra are the release mirrors the operator added (SetUpdateMirrors),
+	// tried after all the others.
+	extra []string
 }
 
-// Open implements selfupdate.Source.
-func (s *mirrorSource) Open(ctx context.Context, a selfupdate.Artifact, offset int64) (io.ReadCloser, int64, error) {
-	if rest, ok := strings.CutPrefix(a.URL, githubReleases); ok {
-		a.URL = mirrorPackage + rest
-	}
-	return s.HTTPSource.Open(ctx, a, offset)
+var defaultUpdateSite = updateSite{
+	release: releasesrc.Endpoints{Tag: "channel", Mirrors: []string{}},
+	mirrors: cdnRepos,
 }
 
-// updateSources returns the sources of the update manifest, in the order tried.
-func updateSources(client *http.Client) []selfupdate.Source {
-	sources := []selfupdate.Source{&selfupdate.HTTPSource{
-		Client: client,
-		URL:    githubReleases + "channel/manifest.json",
-	}}
-	for _, repo := range cdnRepos {
-		sources = append(sources, &mirrorSource{selfupdate.HTTPSource{
-			Client: client,
-			URL:    repo + "nps@manifest-channel/manifest.json",
-			Base:   repo,
-		}})
+// updateSources returns the sources of the update manifest, in the order
+// tried. Release artifacts are opened through the source that served the
+// manifest, whose files are read against the signed manifest. The library
+// derives its metadata client from client, always verifying certificates.
+//
+// A mirror serves the manifest from a branch: files of a tag are cached for
+// good, so a renewed manifest would never reach the clients. It serves the
+// artifacts, listed by their release URL, from the same tag of the mirror
+// repository.
+func updateSources(client *http.Client, site updateSite) ([]selfupdate.Source, error) {
+	cfg := releasesrc.Config{Client: client}
+	primary, err := releasesrc.Release("djylb/nps", site.release, cfg)
+	if err != nil {
+		return nil, err
 	}
-	return sources
+	sources := []selfupdate.Source{primary}
+	for _, repo := range site.mirrors {
+		cfg := cfg
+		cfg.OnArtifactURL = func(_ releasesrc.ArtifactSource, rawURL string) (string, error) {
+			if rest, ok := strings.CutPrefix(rawURL, githubReleases); ok {
+				return repo + mirrorPackage + rest, nil
+			}
+			return rawURL, nil
+		}
+		file := repo + "nps@manifest-channel/{file}"
+		s, err := releasesrc.Direct(releasesrc.Templates{File: file, SHA256: file + ".sha256sum"}, cfg)
+		if err != nil {
+			return nil, err
+		}
+		sources = append(sources, s)
+	}
+	for _, base := range site.extra {
+		s, err := extraMirrorSource(base, cfg)
+		if err != nil {
+			return nil, err
+		}
+		sources = append(sources, s)
+	}
+	return sources, nil
 }
 
 // UpdateOptions selects how Update installs a release.
@@ -319,8 +349,15 @@ func releaseUpdater(bin string, force bool) (*selfupdate.Updater, error) {
 	if force {
 		grants = append(grants, "force", "reinstall", selfupdate.GrantDowngradeAny, "retry-failed")
 	}
+	site := defaultUpdateSite
+	site.extra = UpdateMirrors()
+	sources, err := updateSources(newHTTPClient(), site)
+	if err != nil {
+		return nil, err
+	}
 	return &selfupdate.Updater{
-		Sources: updateSources(&http.Client{Transport: newHTTPClient()}),
+		Sources: sources,
+		Clock:   clock.Corrected,
 		Trust:   selfupdate.Trust{Keys: []selfupdate.TrustedKey{{Public: key}}},
 		Product: releaseProduct,
 		Name:    artifactName(bin),

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/djylb/cfgfile"
 	"github.com/djylb/nps/lib/acl"
 	"github.com/djylb/nps/lib/crypt"
 	"github.com/djylb/nps/lib/index"
@@ -37,6 +39,7 @@ func NewJsonDb(runPath string) *JsonDb {
 type JsonDb struct {
 	vkeyIndex      *index.StringIDIndex   // blake2b of a verify key -> client id
 	hostIndex      *index.DomainIndex     // host name -> host ids
+	routes         sync.Map               // host id -> *model.HostRoute, derived from Hosts
 	entriesChanged atomic.Pointer[func()] // see DbUtils.OnEntriesChanged
 	Global         *model.Glob
 	taskPasswords  *taskPasswords
@@ -97,6 +100,10 @@ func (s *JsonDb) LoadTaskFromJsonFile() error {
 		}
 		_ = s.taskPasswords.reserve(post, false)
 		post.NowConn = 0
+		if a, ok := model.ReplaceRetiredCompress(post.Compress); ok {
+			log.Warn("flate compression was removed, replaced by snappy", "tunnel", post.Id)
+			post.Compress, converted = a, true
+		}
 		converted = legacyTask(post) || converted
 		if cs, ok := model.ConvertFileTunnel(post); ok {
 			// Replaced: a virtual service is what npc reports, never a record.
@@ -117,6 +124,13 @@ func (s *JsonDb) LoadTaskFromJsonFile() error {
 
 func (s *JsonDb) LoadClientFromJsonFile() error {
 	s.vkeyIndex.Clear()
+	converted := false
+	defer func() {
+		if converted {
+			// write the converted clients back, so the conversion is done once
+			logStoreError(s.StoreClientsToJsonFile())
+		}
+	}()
 	return loadSyncMapFromFile(s.ClientFilePath, model.Client{}, func(v any) {
 		post := v.(*model.Client)
 		if post.ConnectionHistory == nil {
@@ -138,7 +152,14 @@ func (s *JsonDb) LoadClientFromJsonFile() error {
 			post.Rate = rate.NewRate(0)
 		}
 		post.Rate.Start()
+		if a, ok := model.ReplaceRetiredCompress(post.Cnf.CompressAlg); ok {
+			log.Warn("flate compression was removed, replaced by snappy", "client", post.Id)
+			post.Cnf.CompressAlg, converted = a, true
+		}
 		post.NowConn = 0
+		if old, ok := s.Clients.Load(post.Id); ok {
+			post.KeepSeen(old.(*model.Client).LastSeenTime())
+		}
 		post.CanUpdate, post.Shaped, post.Link = false, nil, nil
 		if post.Flow == nil {
 			post.Flow = new(model.Flow)
@@ -156,6 +177,14 @@ func (s *JsonDb) LoadClientFromJsonFile() error {
 func (s *JsonDb) LoadHostFromJsonFile() error {
 	s.hostIndex.Destroy()
 	s.hostClients.reset()
+	s.routes.Clear()
+	converted := false
+	defer func() {
+		if converted {
+			// write the converted hosts back, so the conversion is done once
+			logStoreError(s.StoreHostToJsonFile())
+		}
+	}()
 	return loadSyncMapFromFile(s.HostFilePath, model.Host{}, func(v any) {
 		var err error
 		post := v.(*model.Host)
@@ -178,12 +207,20 @@ func (s *JsonDb) LoadHostFromJsonFile() error {
 		if post.CertHash == "" {
 			post.CertHash = crypt.FNV1a64(post.CertType, post.CertFile, post.KeyFile)
 		}
+		if post.Migrated() {
+			converted = true
+		}
+		if a, ok := model.ReplaceRetiredCompress(post.Compress); ok {
+			log.Warn("flate compression was removed, replaced by snappy", "host", post.Id)
+			post.Compress, converted = a, true
+		}
 		post.NowConn = 0
 		post.Flow.SetOwner(hostOwnerArgs(post)...)
 		post.CompileSourceLists(acl.ScopeUser, hostOwner(post))
 		s.Hosts.Store(post.Id, post)
 		s.hostIndex.Add(post.Host, post.Id)
 		s.indexHost(post.Id)
+		s.compileRoute(post)
 		if post.Id > int(s.HostIncreaseId) {
 			s.HostIncreaseId = int32(post.Id)
 		}
@@ -339,7 +376,7 @@ func loadObsoleteJsonFile(b []byte, t any, f func(value any)) {
 			//break
 		case model.Host:
 			var host model.Host
-			if err = json.Unmarshal([]byte(v), &host); err != nil {
+			if err = unmarshalHost([]byte(v), &host); err != nil {
 				fmt.Println("Error:", err)
 				return
 			}
@@ -374,10 +411,15 @@ func loadJsonFile(b []byte, t any, f func(value any)) error {
 		}
 		//break
 	case model.Host:
-		var hosts []model.Host
+		var raws []json.RawMessage
 		if len(b) != 0 {
-			err = json.Unmarshal(b, &hosts)
-			if err != nil {
+			if err = json.Unmarshal(b, &raws); err != nil {
+				return err
+			}
+		}
+		hosts := make([]model.Host, len(raws))
+		for i, raw := range raws {
+			if err = unmarshalHost(raw, &hosts[i]); err != nil {
 				return err
 			}
 		}
@@ -512,52 +554,29 @@ func storeGlobalToFile(m *model.Glob, filePath string) error {
 	})
 }
 
-// writeFileAtomic writes the content produced by write into a temporary file
-// next to filePath and renames it over filePath once it is fully synced. On any
-// failure the temporary file is removed and filePath is left untouched.
-func writeFileAtomic(filePath string, write func(w *bufio.Writer) error) (err error) {
-	tmpFilePath := filePath + ".tmp"
-	file, err := os.Create(tmpFilePath)
+// writeFileAtomic streams the content produced by write into an atomic
+// replacement of filePath; on any failure filePath is left untouched.
+func writeFileAtomic(filePath string, write func(w *bufio.Writer) error) error {
+	err := cfgfile.WriteFileFunc(filePath, 0o644, func(w io.Writer) error {
+		bw := bufio.NewWriter(w)
+		if err := write(bw); err != nil {
+			return err
+		}
+		return bw.Flush()
+	})
 	if err != nil {
 		return fmt.Errorf("store %s: %w", filePath, err)
 	}
-	defer func() {
-		if err != nil {
-			_ = file.Close()
-			_ = os.Remove(tmpFilePath)
-			err = fmt.Errorf("store %s: %w", filePath, err)
-		}
-	}()
-	writer := bufio.NewWriter(file)
-	if err = write(writer); err != nil {
-		return err
-	}
-	if err = writer.Flush(); err != nil {
-		return err
-	}
-	if err = file.Sync(); err != nil {
-		return err
-	}
-	if err = file.Close(); err != nil {
-		return err
-	}
-	if err = os.Rename(tmpFilePath, filePath); err != nil {
-		return err
-	}
-	syncDir(filepath.Dir(filePath))
 	return nil
-}
-
-// syncDir makes a rename in dir durable where the system supports it, which
-// Windows does not; the data itself is already on disk.
-func syncDir(dir string) {
-	d, err := os.Open(dir)
-	if err != nil {
-		return
-	}
-	defer func() { _ = d.Close() }()
-	_ = d.Sync()
 }
 
 // connDataSeq separates the records of the old JSON files.
 const connDataSeq = "*#*"
+
+// unmarshalHost reads a stored host entry (see model.MigrateHost).
+func unmarshalHost(raw []byte, h *model.Host) error {
+	if err := json.Unmarshal(raw, h); err != nil {
+		return err
+	}
+	return model.MigrateHost(raw, h)
+}

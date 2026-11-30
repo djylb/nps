@@ -212,33 +212,46 @@ func (f fakeNames) LookupNetIP(_ context.Context, _, host string) ([]netip.Addr,
 
 type recordPC struct {
 	socks5.PacketConn
-	sent []netx.Addr
+	sent chan netx.Addr
 }
 
 func (r *recordPC) WriteTo(p []byte, dst netx.Addr) (int, error) {
-	r.sent = append(r.sent, dst)
+	r.sent <- dst
 	return len(p), nil
 }
 
-func TestJudgedPacketConnJudgesResolvedAddress(t *testing.T) {
+func (r *recordPC) Close() error { return nil }
+
+func TestUDP5DialerJudgesResolvedAddress(t *testing.T) {
 	ip := netip.MustParseAddr("10.0.0.1")
-	names := fakeNames{"in.example": {ip}, "out.example": {netip.MustParseAddr("8.8.8.8")}}
-	rec := &recordPC{}
-	c := &judgedPacketConn{PacketConn: rec, resolver: names, allow: func(_ string, ips []netip.Addr) bool {
-		return ips[0] == ip
-	}}
-	if _, err := c.WriteTo([]byte("x"), netx.Addr{Name: "out.example", Port: 53}); !errors.Is(err, errUDP5Refused) {
-		t.Fatalf("refused name: %v", err)
+	d := udp5Dialer(func(_ string, ips []netip.Addr) bool { return len(ips) == 0 || ips[0] == ip })
+	d.Resolver = fakeNames{"in.example": {ip}, "out.example": {netip.MustParseAddr("8.8.8.8")}}
+	rec := &recordPC{sent: make(chan netx.Addr, 4)}
+	c := d.WrapAddrPacketConn(rec)
+	defer func() { _ = c.Close() }()
+	// A name resolving to a refused address is dropped, not sent.
+	if _, err := c.WriteTo([]byte("x"), netx.Addr{Name: "out.example", Port: 53}); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := c.WriteTo([]byte("x"), netx.Addr{Name: "in.example", Port: 53}); err != nil {
 		t.Fatal(err)
 	}
-	// The answer changing does not move what was judged.
-	names["in.example"] = []netip.Addr{netip.MustParseAddr("8.8.8.8")}
-	if _, err := c.WriteTo([]byte("x"), netx.Addr{Name: "in.example", Port: 53}); err != nil {
-		t.Fatal(err)
+	var got netx.Addr
+	select {
+	case got = <-rec.sent:
+	case <-time.After(5 * time.Second):
+		t.Fatal("datagram not sent")
 	}
-	if len(rec.sent) != 2 || rec.sent[0].IP != ip || rec.sent[1].IP != ip || rec.sent[0].Name != "" {
-		t.Fatalf("sent %+v", rec.sent)
+	if got.IP != ip || got.Name != "" || got.Port != 53 {
+		t.Fatalf("sent %+v", got)
+	}
+	select {
+	case extra := <-rec.sent:
+		t.Fatalf("refused destination sent: %+v", extra)
+	case <-time.After(100 * time.Millisecond):
+	}
+	// A refused IP is an error.
+	if _, err := c.WriteTo([]byte("x"), netx.Addr{IP: netip.MustParseAddr("8.8.8.8"), Port: 53}); !errors.Is(err, errUDP5Refused) {
+		t.Fatalf("refused address: %v", err)
 	}
 }

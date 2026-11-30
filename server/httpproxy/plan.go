@@ -41,6 +41,21 @@ import (
 type hostPlan struct {
 	host *model.Host
 
+	// upstream and forward stages
+	transports *hostTransports // regular requests; CompatMode keeps no connection
+	proxy      *httputil.ReverseProxy
+
+	// rewrite stage
+	redirect   *redirectURL // answer with a 307 to it, nil if none
+	hostChange string       // the Host sent on, "" for the client's
+	// altSvc is the Alt-Svc header that announces HTTP/3 on responses to
+	// TLS requests, "" if HTTP/3 is off or CompatMode or HttpsJustProxy is
+	// set.
+	altSvc        string
+	backendScheme string // "https" if TargetIsHttps (upstream stage)
+	headerRules   []httprewrite.Rule
+	respRules     []httprewrite.Rule
+
 	// scheme stage
 	acme      bool // answer ACME HTTP challenges (AutoSSL)
 	autoHttps bool // redirect plain HTTP to HTTPS
@@ -52,23 +67,6 @@ type hostPlan struct {
 	// upgradeForwardHeaders adds the forwarding headers to upgrades;
 	// CompatMode leaves them out, while regular requests keep them.
 	upgradeForwardHeaders bool
-
-	// rewrite stage
-	location    string       // the path prefix PathRewrite replaces
-	pathRewrite string       // "" if the path is kept
-	redirect    *redirectURL // answer with a 307 to it, nil if none
-	hostChange  string       // the Host sent on, "" for the client's
-	headerRules []httprewrite.Rule
-	respRules   []httprewrite.Rule
-	// altSvc is the Alt-Svc header that announces HTTP/3 on responses to
-	// TLS requests, "" if HTTP/3 is off or CompatMode or HttpsJustProxy is
-	// set.
-	altSvc string
-
-	// upstream and forward stages
-	backendScheme string          // "https" if TargetIsHttps
-	transports    *hostTransports // regular requests; CompatMode keeps no connection
-	proxy         *httputil.ReverseProxy
 }
 
 // proxyRequest is one request on its way through the stages.
@@ -108,8 +106,6 @@ func (s *HttpServer) compilePlan(h *model.Host) *hostPlan {
 		host:                  h,
 		acme:                  s.autoSSL(hv),
 		autoHttps:             hv.AutoHttps,
-		location:              h.Location,
-		pathRewrite:           hv.PathRewrite,
 		originalPath:          !hv.CompatMode,
 		hostChange:            hv.HostChange,
 		headerRules:           parseHeaderRules(hv.HeaderChange),
@@ -136,15 +132,17 @@ func (s *HttpServer) compilePlan(h *model.Host) *hostPlan {
 // CloseIdleConnections closes the idle backend connections of p.
 func (p *hostPlan) CloseIdleConnections() { p.transports.CloseIdleConnections() }
 
-// rewritePath applies PathRewrite to r.
-func (p *hostPlan) rewritePath(r *http.Request) {
-	if p.pathRewrite == "" || !strings.HasPrefix(r.URL.Path, p.location) {
+// rewritePath applies the PathTemplate of the route m matched to r; the
+// query is kept.
+func (p *hostPlan) rewritePath(r *http.Request, m model.HostMatch) {
+	to, ok := m.RewritePath()
+	if !ok {
 		return
 	}
 	if p.originalPath {
 		r.Header.Set("X-Original-Path", r.URL.Path)
 	}
-	r.URL.Path = p.pathRewrite + r.URL.Path[len(p.location):]
+	r.URL.Path, r.URL.RawPath = to, ""
 }
 
 // rewriteHeaders applies the host and header rules to out, the request sent

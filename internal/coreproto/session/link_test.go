@@ -12,12 +12,11 @@ import (
 	"testing"
 	"time"
 
+	lzstd "github.com/djylb/compress/zstd"
 	"github.com/djylb/netx"
 	"github.com/djylb/netx/socks5"
 	"github.com/djylb/nps/internal/coreproto/coreapi"
 	"github.com/djylb/nps/internal/coreproto/wire"
-	"github.com/klauspost/compress/flate"
-	"github.com/klauspost/compress/zstd"
 	"github.com/zmuxio/zmux-go"
 )
 
@@ -287,7 +286,7 @@ func TestUDPFrameAcrossWrites(t *testing.T) {
 	}
 }
 
-var algs = []string{"flate", "zstd", "snappy"}
+var algs = []string{"zstd", "snappy"}
 
 func TestCompressedLinkFlushAndHalfClose(t *testing.T) {
 	l := startLink(t, DialConfig{})
@@ -346,16 +345,26 @@ func TestCompressedEmptyStream(t *testing.T) {
 
 func TestCompressNegotiationPicksPeerAlgorithm(t *testing.T) {
 	// Not advertised means not compressed, with no substitute (§7.2).
-	if got := chooseCompress([]string{"snappy"}, []uint64{wire.CompressFlate}); got != 0 {
+	if got := chooseCompress([]string{"snappy"}, []uint64{retiredFlate}); got != 0 {
 		t.Fatalf("old compress on: %d", got)
 	}
-	if got := chooseCompress([]string{"snappy"}, []uint64{wire.CompressFlate, wire.CompressSnappy}); got != wire.CompressSnappy {
+	if got := chooseCompress([]string{"snappy"}, []uint64{retiredFlate, wire.CompressSnappy}); got != wire.CompressSnappy {
 		t.Fatalf("advertised: %d", got)
 	}
-	if got := chooseCompress([]string{"zstd"}, []uint64{wire.CompressFlate}); got != 0 {
+	if got := chooseCompress(nil, []uint64{wire.CompressZstd, wire.CompressSnappy}); got != 0 {
+		t.Fatalf("compressed without being asked: %d", got)
+	}
+	if got := chooseCompress([]string{"flate"}, []uint64{wire.CompressSnappy}); got != 0 {
+		t.Fatalf("unknown name: %d", got)
+	}
+	if got := chooseCompress([]string{"zstd"}, []uint64{retiredFlate}); got != 0 {
 		t.Fatalf("configured but unsupported: %d", got)
 	}
 }
+
+// retiredFlate is the wire number flate had; peers that still offer it get no
+// compression.
+const retiredFlate uint64 = 1
 
 // rawOpen opens a compressed TCP stream and writes body as it is.
 func rawOpen(t *testing.T, l *linkEnv, op wire.Op, compress uint64, target string, body []byte) *zmux.Stream {
@@ -401,14 +410,20 @@ func wantReset(t *testing.T, st *zmux.Stream, code uint64) {
 	}
 }
 
-func deflated(b []byte, finish bool) []byte {
+// zstdFrame is one complete zstd frame of b.
+func zstdFrame(t *testing.T, b []byte, window uint64) []byte {
+	t.Helper()
+	e, err := lzstd.Engine{}.NewEncoder(window)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var o bytes.Buffer
-	w, _ := flate.NewWriter(&o, 1)
-	_, _ = w.Write(b)
-	if finish {
-		_ = w.Close()
-	} else {
-		_ = w.Flush()
+	e.Reset(&o)
+	if _, err := e.Write(b); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Close(); err != nil {
+		t.Fatal(err)
 	}
 	return o.Bytes()
 }
@@ -416,19 +431,14 @@ func deflated(b []byte, finish bool) []byte {
 func TestCompressTruncationAndGarbage(t *testing.T) {
 	l := startLink(t, DialConfig{})
 	target := listenEcho(t)
-	zw, _ := zstd.NewWriter(nil)
-	frame := zw.EncodeAll([]byte("hello hello hello"), nil)
-	_ = zw.Close()
+	frame := zstdFrame(t, []byte("hello hello hello"), 1<<16)
 	for name, c := range map[string]struct {
-		alg  uint64
 		body []byte
+		alg  uint64
 	}{
-		"flate no final block": {wire.CompressFlate, deflated([]byte("abc"), false)},
-		"flate empty":          {wire.CompressFlate, nil},
-		"flate trailing":       {wire.CompressFlate, append(deflated([]byte("abc"), true), 1, 2, 3)},
-		"zstd cut":             {wire.CompressZstd, frame[:len(frame)-2]},
-		"zstd no frame":        {wire.CompressZstd, nil},
-		"snappy garbage":       {wire.CompressSnappy, []byte("not a snappy stream")},
+		"zstd cut":       {body: frame[:len(frame)-2], alg: wire.CompressZstd},
+		"zstd no frame":  {body: nil, alg: wire.CompressZstd},
+		"snappy garbage": {body: []byte("not a snappy stream"), alg: wire.CompressSnappy},
 	} {
 		t.Run(name, func(t *testing.T) {
 			wantReset(t, rawOpen(t, l, wire.OpTCP, c.alg, target, c.body), wire.CodeCompressError)
@@ -442,25 +452,21 @@ func TestCompressTruncationAndGarbage(t *testing.T) {
 
 func TestCompressRatioLimit(t *testing.T) {
 	l := startLink(t, DialConfig{CompressLimits: CompressLimits{MaxRatio: 1}})
-	wantReset(t, rawOpen(t, l, wire.OpTCP, wire.CompressFlate, listenEcho(t), deflated(make([]byte, 20<<20), true)), wire.CodeCompressError)
+	wantReset(t, rawOpen(t, l, wire.OpTCP, wire.CompressZstd, listenEcho(t), zstdFrame(t, make([]byte, 20<<20), 1<<16)), wire.CodeCompressError)
 }
 
 func TestCompressWindowLimit(t *testing.T) {
 	l := startLink(t, DialConfig{CompressLimits: CompressLimits{MaxWindow: 1 << 16}})
-	var o bytes.Buffer
-	zw, _ := zstd.NewWriter(&o, zstd.WithWindowSize(1<<22), zstd.WithSingleSegment(false))
 	buf := make([]byte, 1<<20)
 	_, _ = rand.Read(buf)
-	_, _ = zw.Write(buf)
-	_ = zw.Close()
-	wantReset(t, rawOpen(t, l, wire.OpTCP, wire.CompressZstd, listenEcho(t), o.Bytes()), wire.CodeCompressError)
+	wantReset(t, rawOpen(t, l, wire.OpTCP, wire.CompressZstd, listenEcho(t), zstdFrame(t, buf, 1<<22)), wire.CodeCompressError)
 }
 
 func TestRefusedOpens(t *testing.T) {
 	l := startLink(t, DialConfig{})
 	target := listenEcho(t)
 	wantReset(t, rawOpen(t, l, wire.OpTCP, 99, target, nil), wire.CodeUnsupported)
-	wantReset(t, rawOpen(t, l, wire.OpUDP, wire.CompressFlate, target, nil), wire.CodeMalformed)
+	wantReset(t, rawOpen(t, l, wire.OpUDP, retiredFlate, target, nil), wire.CodeMalformed)
 }
 
 func TestClientOpenedStreamsNotAllowed(t *testing.T) {

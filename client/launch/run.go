@@ -28,6 +28,7 @@ func (p *Profile) Run(ctx context.Context, issued string) (string, error) {
 	if c.NtpServer != "" {
 		clock.SetNtpServer(c.NtpServer)
 	}
+	client.SetUpdateMirrors(c.UpdateMirrors)
 	if c.NtpInterval > 0 {
 		clock.SetNtpInterval(time.Duration(c.NtpInterval) * time.Minute)
 	}

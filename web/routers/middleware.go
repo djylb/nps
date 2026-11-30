@@ -11,6 +11,7 @@ import (
 
 	"github.com/djylb/nps/lib/clock"
 	"github.com/djylb/nps/lib/logevent"
+	"github.com/djylb/nps/lib/version"
 	webapi "github.com/djylb/nps/web/api"
 	"github.com/djylb/nps/web/framework"
 	webservice "github.com/djylb/nps/web/service"
@@ -319,6 +320,34 @@ func globalFirewallMiddleware(state *State) gin.HandlerFunc {
 		if state.App.Services.Repository.GlobalDenied(webapi.VisitorIP(newAPIContext(c), state.CurrentConfig()), "web") {
 			c.AbortWithStatus(http.StatusForbidden)
 			return
+		}
+		c.Next()
+	}
+}
+
+// versionHeaderName names the header that tells a page which version of
+// nps answers it; a page that loaded under another version asks to be
+// refreshed (static/js/version-check.js).
+const versionHeaderName = "X-NPS-Version"
+
+// versionHeaderMiddleware sets the version header on every response.
+func versionHeaderMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header(versionHeaderName, version.VERSION)
+		c.Next()
+	}
+}
+
+// staticCacheMiddleware sets how static files are cached. A request that
+// carries the version query is for a file named by its content hash
+// (ui.assetVersion), which never changes under that URL; any other request is
+// revalidated.
+func staticCacheMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if c.Query("v") != "" {
+			c.Header("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			c.Header("Cache-Control", "no-cache")
 		}
 		c.Next()
 	}

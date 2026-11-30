@@ -92,7 +92,7 @@ type HostView struct {
 	HeaderChange     string
 	RespHeaderChange string
 	HostChange       string
-	PathRewrite      string
+	PathTemplate     string
 	Remark           string
 	RedirectURL      string
 	CertType         string
@@ -122,7 +122,7 @@ func (s *Host) viewLocked() HostView {
 		HeaderChange:     s.HeaderChange,
 		RespHeaderChange: s.RespHeaderChange,
 		HostChange:       s.HostChange,
-		PathRewrite:      s.PathRewrite,
+		PathTemplate:     s.PathTemplate,
 		Remark:           s.Remark,
 		RedirectURL:      s.RedirectURL,
 		HttpsJustProxy:   s.HttpsJustProxy,

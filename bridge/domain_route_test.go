@@ -38,14 +38,14 @@ type protoStore struct {
 	major chan int
 }
 
-func (s protoStore) GetInfoByHost(h string, r *http.Request) (*model.Host, error) {
+func (s protoStore) MatchRequest(h string, r *http.Request) (model.HostMatch, error) {
 	if r.Method == http.MethodPost {
 		select {
 		case s.major <- r.ProtoMajor:
 		default:
 		}
 	}
-	return s.Store.GetInfoByHost(h, r)
+	return s.Store.MatchRequest(h, r)
 }
 
 type domainFixture struct {

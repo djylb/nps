@@ -30,6 +30,7 @@ func startP2P(b *bridge.Bridge, cfg *servercfg.Snapshot) {
 	err := b.StartP2P(bridge.P2PConfig{
 		BasePort:    port,
 		IP:          cfg.Network.P2PIP,
+		IPv6:        p2pIPv6Configured(cfg.Network.P2PIP),
 		STUNServers: p2pSTUNServers(cfg.P2P.STUNServers),
 		Timeouts: protocol.Timeouts{
 			ProbeTimeoutMs:     millis(cfg.P2P.ProbeTimeoutMs),

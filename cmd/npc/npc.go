@@ -31,6 +31,7 @@ import (
 	"github.com/djylb/slogx"
 	"github.com/kardianos/service"
 	flag "github.com/spf13/pflag"
+	_ "golang.org/x/crypto/x509roots/fallback"
 )
 
 var (
@@ -80,6 +81,7 @@ var (
 	keepAlive      = flag.Int("keepalive", 0, "KeepAlive Period in seconds")
 	dnsServer      = flag.String("dns_server", "8.8.8.8", "DNS server for domain lookup")
 	ntpServer      = flag.String("ntp_server", "", "NTP server for time synchronization")
+	updateMirrors  = flag.String("update_mirrors", "", "Extra download mirrors for updates, comma-separated base URLs, tried after the default sources")
 	ntpInterval    = flag.Int("ntp_interval", 5, "interval between NTP synchronizations (minutes)")
 	timezone       = flag.String("timezone", "", "Time zone to use for time(eg: Asia/Shanghai)")
 	genTOTP        = flag.Bool("gen2fa", false, "Generate TOTP Secret")
@@ -163,6 +165,8 @@ func main() {
 	// NTP
 	clock.SetNtpServer(*ntpServer)
 	clock.SetNtpInterval(time.Duration(*ntpInterval) * time.Minute)
+
+	client.SetUpdateMirrors(*updateMirrors)
 
 	// KeepAlive
 	if *keepAlive > 0 {
@@ -386,7 +390,7 @@ func (p *Npc) run() error {
 	run(p.ctx, p.cancel)
 	<-p.exit
 	slogx.Emit(context.Background(), log, &logevent.Stopping, "version", version.VERSION, "role", "npc")
-	slogx.Default.Flush()
+	_ = slogx.Default.Flush()
 	return nil
 }
 

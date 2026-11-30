@@ -1,8 +1,9 @@
 package proxy
 
 import (
+	"context"
+	"io"
 	"net"
-	"sync/atomic"
 	"time"
 
 	"github.com/djylb/netx"
@@ -100,69 +101,61 @@ func (s *UdpModeServer) serve(visitor net.Conn) {
 	}
 	defer func() { _ = tunnel.Close() }()
 	start := time.Now()
-	var in, out atomic.Int64
-	defer func() { connClosed(s.Task, addr, route.Target.TargetStr, in.Load(), out.Load(), start) }()
+	var in, out int64
+	defer func() { connClosed(s.Task, addr, route.Target.TargetStr, in, out, start) }()
 
-	// Back channel: closing visitor, when the session ends, stops the
-	// forward loop below, and closing tunnel stops this one.
-	go func() {
-		defer func() { _ = visitor.Close() }()
-		// One datagram per read, which a short buffer would truncate.
-		buf := conn.BufPool.Get()
-		defer conn.BufPool.Put(buf)
-		for {
-			n, err := tunnel.Read(buf)
-			if err != nil {
-				trace("udp back channel ended", "src_ip", srcIP(addr), "err", err)
-				return
-			}
-			if _, err := visitor.Write(buf[:n]); err != nil {
-				log.Debug("udp write to visitor failed", "src_ip", srcIP(addr), "err", err)
-				return
-			}
-			out.Add(int64(n))
-		}
-	}()
-
-	buf := conn.BufPool.Get()
-	defer conn.BufPool.Put(buf)
 	// The PROXY header, if any, goes in front of the first datagram, or of
-	// every datagram with ProxyProtocolEach. It is built once; each datagram
-	// is read past the room kept for it at the start of buf.
-	each := route.Target.ProxyProtocolEach
-	var header []byte
+	// every datagram with ProxyProtocolEach. It is built once.
+	var visitorSide io.ReadWriteCloser = visitor
+	var hc *headerConn
 	if hdr := conn.ProxyProtocolHeader(route.Target.ProxyProtocol, addr, &net.UDPAddr{Port: s.Task.Port}); hdr != nil {
-		if header, err = hdr.AppendBinary(nil); err != nil {
+		if header, err := hdr.AppendBinary(nil); err != nil {
 			log.Warn("proxy protocol header not built", "src_ip", srcIP(addr), "err", err)
-			header = nil
+		} else {
+			hc = &headerConn{Conn: visitor, header: header, each: route.Target.ProxyProtocolEach}
+			visitorSide = hc
 		}
 	}
-	for {
-		n, err := visitor.Read(buf[len(header):])
-		if err != nil {
-			if !netx.IsClosed(err) {
-				log.Debug("udp session ended", "src_ip", srcIP(addr), "err", err)
-			}
-			return
-		}
-		if header != nil {
-			copy(buf, header)
-			n += len(header)
-			if _, err := tunnel.Write(buf[:n]); err != nil {
-				return
-			}
-			in.Add(int64(n - len(header)))
-			if !each {
-				// Later datagrams are read to the start of buf again.
-				header = nil
-			}
-			continue
-		}
-		if _, err := tunnel.Write(buf[:n]); err != nil {
-			return
-		}
-		in.Add(int64(n))
+	// The relay ends with either side and closes both.
+	in, out, err = netx.Relay(context.Background(), visitorSide, tunnel)
+	if hc != nil {
+		in = hc.payload // the datagrams without their headers
 	}
+	if err != nil && !netx.IsClosed(err) {
+		log.Debug("udp session ended", "src_ip", srcIP(addr), "err", err)
+	}
+}
+
+// headerConn is the visitor side of a session whose datagrams carry a PROXY
+// header: Read puts the header in front of each datagram it returns, of the
+// first only unless each is set.
+type headerConn struct {
+	net.Conn
+	header  []byte
+	payload int64 // the bytes read without the headers
+	each    bool
+}
+
+func (c *headerConn) Read(p []byte) (int, error) {
+	h := len(c.header)
+	if h == 0 {
+		n, err := c.Conn.Read(p)
+		c.payload += int64(n)
+		return n, err
+	}
+	if len(p) <= h {
+		return 0, io.ErrShortBuffer
+	}
+	n, err := c.Conn.Read(p[h:])
+	if err != nil {
+		return n, err
+	}
+	copy(p, c.header)
+	c.payload += int64(n)
+	if !c.each {
+		c.header = nil // later datagrams go without
+	}
+	return n + h, nil
 }
 
 func (s *UdpModeServer) Close() error {

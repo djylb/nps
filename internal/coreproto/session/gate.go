@@ -16,7 +16,6 @@ import (
 
 var (
 	errUnknownHandle = errors.New("unknown handle")
-	errRefused       = errors.New("refused")
 )
 
 // ticket is the Gate's verdict, read back as Peer.Value.
@@ -54,23 +53,30 @@ func (g *gate) Credential(context.Context, seal.CredentialRequest) (*seal.Creden
 	return nil, nil
 }
 
+// refusal is the Commit error that ends the client's session at once with the
+// nps code and reason, which the client reads from its session's end.
+func refusal(code uint64, reason string) error {
+	return &seal.RefusalError{Code: zmux.ApplicationErrorCode(code), Reason: reason}
+}
+
 // Commit is where a handshake that passed msg3 becomes a client's. It decides
 // Trusted per client, since AllowRecordMode runs before the client is known
-// (§3.2).
+// (§3.2). A refusal is a seal.RefusalError: the client's Dial succeeds and its
+// session ends with the code (§10).
 func (g *gate) Commit(_ context.Context, a seal.CommitRequest) (any, error) {
 	e := g.a.table.lookup(a.Handle)
 	if e == nil {
-		return nil, errUnknownHandle
+		return nil, refusal(wire.CodeAuth, "unknown")
 	}
-	refuse := func(reason, flag string) (any, error) {
+	refuse := func(code uint64, reason, flag string) (any, error) {
 		g.a.authFailed(coreapi.AuthFailure{Source: a.Source, Client: e.ID, Reason: reason, Flag: flag})
-		return nil, errRefused
+		return nil, refusal(code, reason)
 	}
 	if !e.Enabled {
-		return refuse("disabled", "")
+		return refuse(wire.CodeAuth, "disabled", "")
 	}
 	if a.Peer.RecordMode == zmux.RecordTrusted && e.Crypt {
-		return refuse("forbidden", "trusted")
+		return refuse(wire.CodeUnsupported, "forbidden", "trusted")
 	}
 	var hello wire.Hello
 	for _, d := range a.Peer.AppData {
@@ -79,12 +85,12 @@ func (g *gate) Commit(_ context.Context, a seal.CommitRequest) (any, error) {
 		}
 		var err error
 		if hello, err = wire.ParseHello(d.Data); err != nil {
-			return refuse("malformed", "")
+			return refuse(wire.CodeMalformed, "malformed", "")
 		}
 	}
 	t := &ticket{client: e.ID, handle: e.handle, crypt: e.Crypt, hello: hello, static: a.Peer.Static, src: a.Source, plan: new(atomic.Pointer[shapingPlan])}
 	if !g.a.admitFirstPipe(t) {
-		return refuse("pipes", "")
+		return refuse(wire.CodeQuotaExhausted, "pipes", "")
 	}
 	return t, nil
 }
@@ -98,9 +104,9 @@ const grantTTL = 5 * time.Second
 // attached it.
 type pipeGrant struct {
 	t    *ticket
-	zc   *zmux.Conn // nil for a first pipe
-	pipe zmux.PipeID
 	at   time.Time
+	sid  zmux.SessionID // 0 for a first pipe
+	pipe zmux.PipeID
 }
 
 // admitFirstPipe checks the limit for the first pipe of a new session (§13).
@@ -118,28 +124,29 @@ func (a *Acceptor) admitFirstPipe(t *ticket) bool {
 	return true
 }
 
-// authorizeJoin is zmux.Config.AuthorizeJoin: the limit for a further pipe.
-func (a *Acceptor) authorizeJoin(zc *zmux.Conn, pipe zmux.PipeID) bool {
+// authorizeJoin is zmux.SessionPolicy.AuthorizeJoin: the limit for a further
+// pipe.
+func (a *Acceptor) authorizeJoin(_ context.Context, j zmux.JoinAuthorization) (zmux.JoinVerdict, error) {
 	if a.maxPipes <= 0 {
-		return true
+		return zmux.JoinPermit, nil
 	}
-	peer, ok := zmux.AdmittedAs[*seal.Peer](zc)
+	peer, ok := j.Principal.(*seal.Peer)
 	if !ok {
-		return false
+		return zmux.JoinDeny, nil
 	}
 	t, ok := peer.Value.(*ticket)
 	if !ok {
-		return false
+		return zmux.JoinDeny, nil
 	}
 	a.mu.Lock()
 	if a.pipesLocked(t) < a.maxPipes {
-		a.grants[t.client] = append(a.grants[t.client], &pipeGrant{t: t, zc: zc, pipe: pipe, at: time.Now()})
+		a.grants[t.client] = append(a.grants[t.client], &pipeGrant{t: t, sid: j.Session, pipe: j.PipeID, at: time.Now()})
 		a.mu.Unlock()
-		return true
+		return zmux.JoinPermit, nil
 	}
 	a.mu.Unlock()
 	a.authFailed(coreapi.AuthFailure{Source: t.src, Client: t.client, Reason: "pipes"})
-	return false
+	return zmux.JoinDeny, nil
 }
 
 // pipesLocked counts the pipes of t's client against the limit: those of its
@@ -156,8 +163,12 @@ func (a *Acceptor) pipesLocked(t *ticket) int {
 	kept := a.grants[t.client][:0]
 	for _, g := range a.grants[t.client] {
 		attached := false
-		if g.zc != nil {
-			_, attached = g.zc.Pipe(g.pipe)
+		if g.sid != 0 {
+			for _, s := range a.sess[t.client] {
+				if s.zc.ID() == g.sid {
+					_, attached = s.zc.Pipe(g.pipe)
+				}
+			}
 		}
 		if attached || now.Sub(g.at) >= grantTTL {
 			continue
@@ -179,7 +190,7 @@ func (a *Acceptor) dropGrant(t *ticket) {
 	defer a.mu.Unlock()
 	l := a.grants[t.client]
 	for i, g := range l {
-		if g.t == t && g.zc == nil {
+		if g.t == t && g.sid == 0 {
 			a.grants[t.client] = append(l[:i:i], l[i+1:]...)
 			return
 		}

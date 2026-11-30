@@ -4,16 +4,15 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/netip"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/djylb/netx"
 	"github.com/djylb/netx/proxyproto"
+	"github.com/djylb/netx/safedial"
 	"github.com/djylb/netx/socks5"
 	"github.com/djylb/nps/lib/crypt"
 	"github.com/djylb/nps/lib/netaddr"
@@ -78,7 +77,7 @@ func HandleUdp5Policy(ctx context.Context, serverConn net.Conn, timeout time.Dur
 		OnError:     func(err error) { log.Debug("socks5 udp datagram failed", "err", err) },
 	}
 	//noinspection GoResourceLeak
-	pc := socks5.NewPacketConn(local)
+	var pc safedial.AddrPacketConn = socks5.NewPacketConn(local)
 	if allow != nil {
 		relay.Allow = func(dst netx.Addr) bool {
 			if dst.IP.IsValid() {
@@ -86,7 +85,7 @@ func HandleUdp5Policy(ctx context.Context, serverConn net.Conn, timeout time.Dur
 			}
 			return allow(dstAddr(dst), nil)
 		}
-		pc = &judgedPacketConn{PacketConn: pc, allow: allow, resolver: net.DefaultResolver}
+		pc = udp5Dialer(allow).WrapAddrPacketConn(pc)
 	}
 	framed := netx.NewFramedConn(serverConn, netx.WithFramedDatagrams())
 	if err := relay.Relay(ctx, framed, pc); err != nil {
@@ -98,74 +97,25 @@ func dstAddr(dst netx.Addr) string {
 	return net.JoinHostPort(dst.Name, strconv.Itoa(int(dst.Port)))
 }
 
-const (
-	udp5LookupTimeout = 3 * time.Second
-	udp5NameTTL       = 30 * time.Second
-	// udp5NameCache bounds the names one association remembers.
-	udp5NameCache = 4096
-)
-
 var errUDP5Refused = errors.New("socks5 udp destination refused")
 
-type udp5Name struct {
-	ip      netip.Addr // invalid: refused or unresolved
-	expires time.Time
-}
-
-// judgedPacketConn resolves names itself, so that a datagram goes to an
-// address the policy has seen and a later answer of the DNS cannot change it.
-type judgedPacketConn struct {
-	socks5.PacketConn
-	allow    UDP5Policy
-	resolver interface {
-		LookupNetIP(context.Context, string, string) ([]netip.Addr, error)
-	}
-	mu    sync.Mutex
-	names map[string]udp5Name
-}
-
-func (c *judgedPacketConn) WriteTo(p []byte, dst netx.Addr) (int, error) {
-	if dst.IP.IsValid() || dst.Name == "" {
-		return c.PacketConn.WriteTo(p, dst)
-	}
-	ip := c.judge(dst)
-	if !ip.IsValid() {
-		return 0, fmt.Errorf("%w: %s", errUDP5Refused, dst.Name)
-	}
-	return c.PacketConn.WriteTo(p, netx.Addr{IP: ip, Port: dst.Port})
-}
-
-// judge returns the address to send to, invalid if there is none. The rules
-// may name ports, so a name is remembered per host:port.
-func (c *judgedPacketConn) judge(dst netx.Addr) netip.Addr {
-	addr := dstAddr(dst)
-	now := time.Now()
-	c.mu.Lock()
-	n, ok := c.names[addr]
-	c.mu.Unlock()
-	if ok && now.Before(n.expires) {
-		return n.ip
-	}
-	n = udp5Name{expires: now.Add(udp5NameTTL)}
-	ctx, cancel := context.WithTimeout(context.Background(), udp5LookupTimeout)
-	ips, err := c.resolver.LookupNetIP(ctx, "ip", dst.Name)
-	cancel()
-	if err == nil && len(ips) > 0 && c.allow(addr, ips) {
-		n.ip = ips[0]
-		for _, ip := range ips {
-			if ip.Unmap().Is4() { // reachable from every socket family
-				n.ip = ip.Unmap()
-				break
-			}
+// udp5Dialer judges every destination by allow. Names are resolved by the
+// wrapper that it makes, so that a datagram goes to an address the policy
+// has seen and a later answer of the DNS cannot change it.
+func udp5Dialer(allow UDP5Policy) *safedial.Dialer {
+	return &safedial.Dialer{Policy: safedial.PolicyFunc(func(t safedial.Target) error {
+		addr, ips := t.String(), []netip.Addr{t.Addr}
+		if t.Name != "" {
+			addr = net.JoinHostPort(t.Name, strconv.Itoa(int(t.Port)))
 		}
-	}
-	c.mu.Lock()
-	if c.names == nil || len(c.names) >= udp5NameCache {
-		c.names = make(map[string]udp5Name)
-	}
-	c.names[addr] = n
-	c.mu.Unlock()
-	return n.ip
+		if !t.Addr.IsValid() { // a name not yet resolved
+			ips = nil
+		}
+		if allow(addr, ips) {
+			return nil
+		}
+		return errUDP5Refused
+	})}
 }
 
 // CopyWaitGroup relays between conn1, a link to an npc, and conn2. cert is

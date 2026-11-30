@@ -1,6 +1,7 @@
 package client
 
 import (
+	"strings"
 	"sync/atomic"
 
 	"github.com/djylb/nps/lib/install"
@@ -17,6 +18,18 @@ var canRestartSelf = install.CanRestartSelf
 // update is not disabled and the process can restart itself. It is what npc
 // advertises as the update capability.
 func UpdateEnabled() bool { return RemoteUpdate != nil && canRestartSelf() }
+
+// SetUpdateMirrors sets the extra update mirrors from a list as written in
+// the flag or the config, and leaves them as they were when it is empty or
+// invalid.
+func SetUpdateMirrors(list string) {
+	if strings.TrimSpace(list) == "" {
+		return
+	}
+	if err := install.SetUpdateMirrors(install.SplitMirrors(list)); err != nil {
+		log.Warn("update mirrors ignored", "err", err)
+	}
+}
 
 // updating keeps a single update running, also across the connections to
 // several servers.

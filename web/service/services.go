@@ -22,6 +22,8 @@ type Services struct {
 	Repository Repository
 	// Runtime is the running server, or one that runs nothing.
 	Runtime Runtime
+	// Routes is the route order of the host entries, nil without a store.
+	Routes HostRoutes
 }
 
 // New returns the services of the store db and of runtime, the running
@@ -46,6 +48,7 @@ func New(db *file.DbUtils, runtime Runtime) Services {
 		Config:      DefaultConfigTransferService{Backend: backend},
 		Repository:  backend.Repository,
 		Runtime:     backend.Runtime,
+		Routes:      hostRoutes(db),
 		Pages: DefaultPageService{
 			Clients: clients,
 			Globals: globals,
@@ -53,4 +56,11 @@ func New(db *file.DbUtils, runtime Runtime) Services {
 			System:  system,
 		},
 	}
+}
+
+func hostRoutes(db *file.DbUtils) HostRoutes {
+	if db == nil {
+		return nil
+	}
+	return db
 }

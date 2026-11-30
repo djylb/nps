@@ -31,7 +31,7 @@ const (
 
 // nestedConfig is the zmux configuration both ends of a link use (§9.3).
 func nestedConfig(maxLanes int) *zmux.Config {
-	return boundBuffers(&zmux.Config{EnableDatagrams: true, MaxPipes: nestedMaxPipes, ResumeTimeout: nestedResume, Scheduler: zmux.SchedulerSpreadETA(),
+	return boundBuffers(&zmux.Config{EnableDatagrams: true, SessionPolicy: sessionPolicy(nil, nestedMaxPipes), ResumeTimeout: nestedResume, Scheduler: zmux.SchedulerSpreadETA(),
 		AllowRecordMode: allowNestedMode, RecordPolicy: nestedMode, MaxLanes: maxLanesOf(maxLanes)})
 }
 
@@ -208,7 +208,7 @@ func (s *clientSession) newProviderLink(ctx context.Context, id uint64, b *wire.
 	if err != nil {
 		return nil, err
 	}
-	shape := s.d.nestedShaping()
+	shape := s.d.nestedShaping(zmux.RoleServer)
 	base := nestedConfig(s.d.cfg.MaxLanes)
 	zl, err := zmux.NewListener(&zmux.ListenerConfig{Config: base,
 		// A stream that is no carrier ends: zmux closes it on return.

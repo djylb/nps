@@ -203,6 +203,9 @@ func renderPage(c Context, page *ui.Page) {
 		respondEmpty(c, 500)
 		return
 	}
+	// The page names its assets by content hash and its version; it must
+	// be revalidated so a new version is seen at once.
+	c.SetResponseHeader("Cache-Control", "no-cache")
 	c.RespondData(200, "text/html; charset=utf-8", []byte(renderedHTML))
 }
 

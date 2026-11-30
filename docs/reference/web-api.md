@@ -110,7 +110,7 @@ curl -X POST "http://203.0.113.10:8081/client/list?auth_key=$SIGN&timestamp=$TS"
 | `local_proxy` | 由服务端连接目标（`0`/`1`），受 `allow_local_proxy` 约束 |
 | `no_relay` | 点对点隧道禁止经服务端中转（`0` 允许，默认；`1` 禁止，只能直连） |
 | `remark` | 备注 |
-| `compress` | 这条隧道的压缩算法：空为跟随客户端，`snappy`、`zstd`、`flate`，`off` 不压缩 |
+| `compress` | 这条隧道的压缩算法：空为跟随客户端，`snappy`、`zstd`，`off` 不压缩 |
 | `max_conn` | 最大连接数，`0` 不限 |
 | `upload_limit`、`download_limit` | 上行、下行限速，KB/s，`0` 不限 |
 | `flow_limit` | 流量限制，MB，空为不限 |
@@ -143,7 +143,9 @@ curl -X POST "http://203.0.113.10:8081/client/list?auth_key=$SIGN&timestamp=$TS"
 
 ### 获取列表
 
-`POST /index/hostlist`，参数 `client_id`、`search`、`sort`、`order`、`offset`、`limit`，返回 `{"rows":[...],"total":N}`。
+`POST /index/hostlist`，参数 `client_id`、`search`、`sort`、`order`、`offset`、`limit`，返回 `{"rows":[...],"total":N}`。`sort=route` 按域名分组、组内按生效次序排列。
+
+每行另有只读字段：`location_kind`（`exact`、`prefix`、`prefix_noregex`、`regex`、`invalid`、`duplicate`）、`effective_rank`（在本站点生效次序中的位置）、`regex_rank`（第几条正则）、`inherited_by`（继承它的具体域名数）、`inherited_hosts`（继承它的具体域名）、`overriding_hosts`（有同一路径记录、因此不继承的域名）、`excluded_hosts`（被 `subtree_exclude` 排除的域名）、`route_warnings`（能证明的重叠，含 `reason`、`other`、`witness`）。
 
 ### 新增、修改域名转发
 
@@ -156,8 +158,11 @@ curl -X POST "http://203.0.113.10:8081/client/list?auth_key=$SIGN&timestamp=$TS"
 | `scheme` | 接受的协议：`all`、`http`、`https` |
 | `target` | 内网目标，一行一个 `ip:端口`，多行即负载均衡 |
 | `target_is_https` | 目标是 HTTPS（`0`/`1`） |
-| `location` | URL 路由，空为不限 |
-| `path_rewrite` | URL 重写 |
+| `location` | URL 路由：`/p` 前缀（空即 `/`）、`= /p` 精确、`^~ /p` 前缀且不再试正则、`~ 正则`、`~* 正则`（忽略大小写）。保存时规范为修饰符后一个空格 |
+| `path_rewrite` | 发往后端的路径模板，留空不改。变量 `${path}`；前缀与精确记录 `${suffix}`；正则 `$1`-`$9`、`${1}`、`${名称}`；`$$` 为 `$`。须以 `/`、`${path}` 或 `${suffix}` 开头，见[站点与 HTTP](features-http.md#url-路由与-url-重写) |
+| `priority` | 正则次序，整数，大的先试，相同时 ID 小的先试；非正则必须为 `0` |
+| `subtree` | 应用到所有子域（`0`/`1`），只能用于 `*` 开头的域名 |
+| `subtree_exclude` | 不继承本条的子域，一行（或逗号、空格分隔）一个域名或通配，如 `x.example.com`、`*.dev.example.com`，须在本条域名之下；只能和 `subtree=1` 一起用 |
 | `redirect_url` | 307 重定向地址，空为关闭 |
 | `hostchange` | 改写发往目标的 `Host` |
 | `header` | 请求头修改，一行一个 `名称: 值` |
@@ -185,6 +190,10 @@ curl -X POST "http://203.0.113.10:8081/client/list?auth_key=$SIGN&timestamp=$TS"
 | `POST /index/starthost`、`POST /index/stophost` | `id` | 启动、停止 |
 | `POST /index/clearhost` | `id`、`mode` | `mode` 为 `flow`、`flow_limit`、`time_limit`（同隧道），或 `auto_ssl`、`https_just_proxy`、`tls_offload`、`auto_https`、`auto_cors`、`compat_mode`、`target_is_https`（切换对应开关） |
 | `POST /index/delhost` | `id` | 删除 |
+| `POST /index/hostmove` | `id`、`dir`（`up`/`down`） | 在本站点的正则里上移、下移，改写这些正则的 `priority` |
+| `POST /index/hostmatch` | `host`、`scheme`、`path`（可空）、`client_id` | 命中测试：返回 `primary`（主站点）、`chain`（祖先链）、`table`（生效次序，`inherited` 标出继承的记录）、`overridden`、`excluded`（本域名不继承的记录，`excluded_by` 为排除它的那一项）；给了 `path` 时还返回 `winner`、`captures`、`rewritten` 和每条候选的 `outcome`。与转发使用同一选路 |
+| `POST /index/hostpreview` | 新增、修改的全部参数（修改时带 `id`），`samples`（测试路径，一行一个，可空） | 预览草稿，不保存：返回 `place`/`total`（在该域名生效次序中的位置）、`duplicate`（与已有记录同键）、`groups`（正则捕获组名，按 `$1` 起排列，无名为空串）、`samples`（每条路径的 `winner`、`won`、`matches`、`rewritten`，以及草稿自身匹配时的 `captures`（捕获组的值）和 `own_rewritten`（草稿模板给出的路径），不论是否由草稿生效；不给 `samples` 时由服务端给几条）、`warnings`（能证明的重叠，`loses` 表示本条被挡，`moves` 为保存后用 `hostmove` 上移几次可越过对方）以及 `subtree` 时的 `inherited_hosts`、`overriding_hosts`、`excluded_hosts`。草稿无效时只返回 `error`。与转发使用同一选路 |
+| `POST /index/hostexclude` | `id`、`host`、`exclude`（`1`/`0`） | 把 `host` 加入（或移出）`subtree` 记录 `id` 的 `subtree_exclude` |
 | `POST /index/certsuggestion` | `host`、`exclude_id`（排除的条目）、`client_id`（非管理员必填） | 有可复用的证书时返回 `code: 1` 和来源条目、证书内容 |
 
 ## 客户端
@@ -203,7 +212,7 @@ curl -X POST "http://203.0.113.10:8081/client/list?auth_key=$SIGN&timestamp=$TS"
 | `vkey` | 唯一验证密钥，新增时不填自动生成 |
 | `u`、`p` | Basic 认证用户名、密码（用于该客户端的 SOCKS5、HTTP 代理和域名转发） |
 | `config_conn_allow` | 允许客户端通过配置文件方式连接（`0`/`1`） |
-| `compress` | 压缩：`0` 关闭，`1` 开启（算法默认 snappy），或直接写算法 `snappy`、`zstd`、`flate` |
+| `compress` | 压缩：`0` 关闭，`1` 开启（算法默认 snappy），或直接写算法 `snappy`、`zstd` |
 | `compress_alg` | `compress=1` 时的算法；`off` 等同关闭。隧道和域名转发的 `compress` 可单独覆盖 |
 | `crypt` | 加密（`0`/`1`）；新增时不传按开启，编辑时不传保持原值 |
 | `shaping` | 对该客户端启用流量整形（`0`/`1`），服务端配置了整形来源才生效 |

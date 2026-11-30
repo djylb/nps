@@ -18,7 +18,7 @@
                             <div class="form-group">
                                 <label class="control-label font-bold" langtag="word-clientid"></label>
                                 <div class="col-sm-12">
-                                    <select class="form-control" name="client_id" data-live-search="true"></select>
+                                    <select class="form-control" name="client_id" data-live-search="true" required></select>
                                 </div>
                             </div>
                             <div class="form-group">
@@ -30,7 +30,7 @@
                             <div class="form-group">
                                 <label class="control-label font-bold" langtag="word-host"></label>
                                 <div class="col-sm-12">
-                                    <input class="form-control" type="text" name="host" placeholder="" langtag="info-suchashost">
+                                    <input class="form-control" type="text" name="host" placeholder="" langtag="info-suchashost" required>
                                 </div>
                             </div>
                             <div class="form-group" id="scheme">
@@ -60,14 +60,115 @@
                             <div class="form-group">
                                 <label class="control-label font-bold" langtag="word-target"></label>
                                 <div class="col-sm-12">
-                                    <textarea class="form-control" langtag="info-suchasiplist" name="target" placeholder="" rows="4" type="text"></textarea>
+                                    <textarea class="form-control" langtag="info-suchasiplist" name="target" placeholder="" rows="4" required type="text"></textarea>
                                     <span class="help-block m-b-none" langtag="info-targethost"></span>
                                 </div>
                             </div>
-                            <div class="form-group">
-                                <label class="control-label font-bold" langtag="word-urlroute"></label>
+                            <div class="form-group hr-group" id="location_group">
+                                <div class="hr-head">
+                                    <span class="control-label font-bold" id="location_label" langtag="word-urlroute"></span>
+                                    <div class="hr-modes" role="radiogroup" aria-labelledby="location_label">
+                                        <button type="button" class="hr-mode" role="radio" aria-checked="true" data-mode="simple" langtag="word-routesimple"></button>
+                                        <button type="button" class="hr-mode" role="radio" aria-checked="false" data-mode="advanced" langtag="word-routeadvanced"></button>
+                                    </div>
+                                </div>
                                 <div class="col-sm-12">
-                                    <input class="form-control" langtag="info-unrestricted" name="location" placeholder="" type="text">
+                                    <input name="location" type="hidden" value="">
+                                    <fieldset class="hr-simple" id="hr_simple">
+                                        <legend class="hr-question" langtag="info-routewhat"></legend>
+                                        <label class="hr-choice"><input type="radio" name="hr_kind" value="site"><span class="hr-choice-text"><span class="hr-choice-title" langtag="word-routesite"></span><span class="hr-choice-hint" langtag="info-routesite"></span></span></label>
+                                        <label class="hr-choice"><input type="radio" name="hr_kind" value="dir"><span class="hr-choice-text"><span class="hr-choice-title" id="hr_t_dir" langtag="word-routedir"></span><span class="hr-choice-hint" langtag="info-routedir"></span></span></label>
+                                        <div class="hr-sub" data-kind="dir">
+                                            <input class="form-control nps-mono" id="hr_dir" aria-labelledby="hr_t_dir" langtag="info-locph-dir" placeholder="" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false">
+                                            <label class="hr-check"><input type="checkbox" id="hr_noregex"><span langtag="word-routenoregex"></span></label>
+                                            <span class="help-block m-b-none" langtag="info-routenoregex"></span>
+                                        </div>
+                                        <label class="hr-choice"><input type="radio" name="hr_kind" value="page"><span class="hr-choice-text"><span class="hr-choice-title" id="hr_t_page" langtag="word-routepage"></span><span class="hr-choice-hint" langtag="info-routepage"></span></span></label>
+                                        <div class="hr-sub" data-kind="page">
+                                            <input class="form-control nps-mono" id="hr_page" aria-labelledby="hr_t_page" langtag="info-locph-exact" placeholder="" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false">
+                                        </div>
+                                        <label class="hr-choice"><input type="radio" name="hr_kind" value="regex"><span class="hr-choice-text"><span class="hr-choice-title" id="hr_t_regex" langtag="word-routeregex"></span><span class="hr-choice-hint" langtag="info-routeregex"></span></span></label>
+                                        <div class="hr-sub" data-kind="regex">
+                                            <input class="form-control nps-mono" id="hr_regex" aria-labelledby="hr_t_regex" langtag="info-locph-regex" placeholder="" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+                                            <label class="hr-check"><input type="checkbox" id="hr_fold"><span langtag="word-routefold"></span></label>
+                                            <span class="help-block m-b-none" langtag="info-routeregexhint"></span>
+                                        </div>
+                                    </fieldset>
+                                    <div class="hr-advanced" id="hr_advanced" hidden>
+                                        <input class="form-control nps-mono" id="hr_raw" aria-labelledby="location_label" langtag="info-locph-raw" placeholder="" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+                                        <dl class="hr-syntax">
+                                            <div><dt><code>/p</code></dt><dd langtag="info-lochint-prefix"></dd></div>
+                                            <div><dt><code>= /p</code></dt><dd langtag="info-lochint-exact"></dd></div>
+                                            <div><dt><code>^~ /p</code></dt><dd langtag="info-lochint-noregex"></dd></div>
+                                            <div><dt><code>~ re</code></dt><dd langtag="info-lochint-regex"></dd></div>
+                                            <div><dt><code>~* re</code></dt><dd langtag="info-lochint-regexi"></dd></div>
+                                        </dl>
+                                        <span class="help-block m-b-none" langtag="info-locationhelp"></span>
+                                    </div>
+                                    <p class="hr-error" id="location_warn" role="alert" hidden></p>
+                                </div>
+                            </div>
+                            <div class="form-group" id="priority">
+                                <label class="control-label font-bold" langtag="word-priority"></label>
+                                <div class="col-sm-12">
+                                    <input class="form-control" name="priority" type="number" step="1" value="0">
+                                    <span class="help-block m-b-none" langtag="info-priority"></span>
+                                </div>
+                            </div>
+                            <div class="form-group" id="subtree">
+                                <label class="control-label font-bold" langtag="word-subtree"></label>
+                                <div class="col-sm-12">
+                                    <select class="form-control selectpicker" name="subtree">
+                                        <option value="0" langtag="word-no"></option>
+                                        <option value="1" langtag="word-yes"></option>
+                                    </select>
+                                    <span class="help-block m-b-none" langtag="info-subtree"></span>
+                                </div>
+                            </div>
+                            <div class="form-group" id="subtree_exclude_group">
+                                <label class="control-label font-bold" for="subtree_exclude" langtag="word-subtreeexclude"></label>
+                                <div class="col-sm-12">
+                                    <textarea class="form-control nps-mono" id="subtree_exclude" name="subtree_exclude" rows="2" langtag="info-subtreeexcludeph" placeholder="" autocapitalize="off" spellcheck="false"></textarea>
+                                    <span class="help-block m-b-none" langtag="info-subtreeexclude"></span>
+                                </div>
+                            </div>
+                            <div class="form-group hr-group" id="rewrite_group">
+                                <span class="control-label font-bold" id="rewrite_label" langtag="word-backendpath"></span>
+                                <div class="col-sm-12">
+                                    <input name="path_rewrite" type="hidden" value="">
+                                    <div class="hr-rw-choices" role="radiogroup" aria-labelledby="rewrite_label">
+                                        <label class="hr-rw-choice" data-rw="keep"><input type="radio" name="hr_rw" value="keep"><span langtag="word-rw-keep"></span></label>
+                                        <label class="hr-rw-choice" data-rw="strip"><input type="radio" name="hr_rw" value="strip"><span langtag="word-rw-strip"></span></label>
+                                        <label class="hr-rw-choice" data-rw="swap"><input type="radio" name="hr_rw" value="swap"><span langtag="word-rw-swap"></span></label>
+                                        <label class="hr-rw-choice" data-rw="fixed"><input type="radio" name="hr_rw" value="fixed"><span langtag="word-rw-fixed"></span></label>
+                                        <label class="hr-rw-choice" data-rw="custom"><input type="radio" name="hr_rw" value="custom"><span langtag="word-rw-custom"></span></label>
+                                    </div>
+                                    <div class="hr-rw-sub" data-rw="swap" hidden>
+                                        <label class="hr-rw-line" for="hr_rw_prefix"><span id="hr_rw_from"></span></label>
+                                        <input class="form-control nps-mono" id="hr_rw_prefix" placeholder="/v2" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false">
+                                    </div>
+                                    <div class="hr-rw-sub" data-rw="fixed" hidden>
+                                        <label class="hr-rw-line" for="hr_rw_fixed" langtag="info-rw-fixed"></label>
+                                        <input class="form-control nps-mono" id="hr_rw_fixed" placeholder="/index.html" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false">
+                                    </div>
+                                    <div class="hr-rw-sub" data-rw="custom" hidden>
+                                        <input class="form-control nps-mono" id="hr_rw_tmpl" aria-labelledby="rewrite_label" placeholder="/v2${suffix}" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+                                        <div class="hr-rw-vars" id="hr_rw_vars" aria-label="" langtitle="info-rw-vars"></div>
+                                        <span class="help-block m-b-none" langtag="info-rw-help"></span>
+                                    </div>
+                                    <p class="hr-error" id="hr_rw_warn" role="alert" hidden></p>
+                                    <ul class="hr-rw-results" id="hr_rw_results" aria-live="polite"></ul>
+                                </div>
+                            </div>
+                            <div class="form-group hr-preview" id="hr_preview" hidden>
+                                <div class="col-sm-12">
+                                    <div class="hr-preview-head">
+                                        <span class="hr-preview-title" id="hr_preview_title" langtag="word-routepreview"></span>
+                                        <span class="hr-place" id="hr_place"></span>
+                                    </div>
+                                    <div id="hr_notes" aria-live="polite"></div>
+                                    <ol class="hr-samples" id="hr_samples" aria-labelledby="hr_preview_title"></ol>
+                                    <button type="button" class="hr-add-sample" id="hr_add_sample"><i class="fa fa-plus" aria-hidden="true"></i> <span langtag="word-addsample"></span></button>
                                 </div>
                             </div>
                         </div>
@@ -84,33 +185,29 @@
                                     </select>
                                 </div>
                             </div>
-                            <div class="form-group" id="https_just_proxy">
-                                <label class="control-label font-bold" langtag="word-httpsjustproxy"></label>
+                            <input type="hidden" name="https_just_proxy" value="0">
+                            <input type="hidden" name="tls_offload" value="0">
+                            <input type="hidden" name="auto_ssl" value="0">
+                            <div class="form-group" id="https_mode_group">
+                                <label class="control-label font-bold" langtag="word-httpsmode"></label>
                                 <div class="col-sm-12">
-                                    <select class="form-control selectpicker" id="https_just_proxy_select" name="https_just_proxy">
-                                        <option langtag="word-no" value="0"></option>
-                                        <option langtag="word-yes" value="1"></option>
+                                    <select class="form-control selectpicker" id="https_mode">
+                                        <option value="proxy" langtag="word-httpsmode-proxy"></option>
+                                        <option value="offload" langtag="word-tlsoffloadtitle"></option>
+                                        <option value="passthrough" langtag="word-httpsjustproxytitle"></option>
                                     </select>
-                                    <span class="help-block m-b-none" langtag="info-httpsjustproxy"></span>
+                                    <span class="help-block m-b-none" id="https_mode_help"></span>
                                 </div>
                             </div>
-                            <div class="form-group" id="tls_offload">
-                                <label class="control-label font-bold" langtag="word-tlsoffload"></label>
+                            <div class="form-group" id="cert_mode_group">
+                                <label class="control-label font-bold" langtag="word-certsource"></label>
                                 <div class="col-sm-12">
-                                    <select class="form-control selectpicker" name="tls_offload">
-                                        <option langtag="word-no" value="0"></option>
-                                        <option langtag="word-yes" value="1"></option>
+                                    <select class="form-control selectpicker" id="cert_mode">
+                                        <option value="default" langtag="word-certsource-default"></option>
+                                        <option value="auto" langtag="word-autossl"></option>
+                                        <option value="upload" langtag="word-certsource-upload"></option>
                                     </select>
-                                    <span class="help-block m-b-none" langtag="info-tlsoffload"></span>
-                                </div>
-                            </div>
-                            <div class="form-group" id="auto_ssl">
-                                <label class="control-label font-bold" langtag="word-autossl"></label>
-                                <div class="col-sm-12">
-                                    <select class="form-control selectpicker" name="auto_ssl">
-                                        <option langtag="word-no" value="0"></option>
-                                        <option langtag="word-yes" value="1"></option>
-                                    </select>
+                                    <span class="help-block m-b-none" id="cert_mode_help"></span>
                                 </div>
                             </div>
                             <div class="form-group" id="cert_suggestion" style="display:none;">
@@ -138,12 +235,6 @@
                     <details class="resource-section resource-advanced" data-section="routing">
                         <summary><span langtag="section-routing"></span></summary>
                         <div class="resource-section-body">
-                            <div class="form-group">
-                                <label class="control-label font-bold" langtag="word-urlrewrite"></label>
-                                <div class="col-sm-12">
-                                    <input class="form-control" langtag="info-urlrewrite" name="path_rewrite" placeholder="" type="text">
-                                </div>
-                            </div>
                             <div class="form-group">
                                 <label class="control-label font-bold" langtag="word-redirecturl"></label>
                                 <div class="col-sm-12">
@@ -200,7 +291,6 @@
                                         <option value="" langtag="word-compressinherit"></option>
                                         <option value="snappy">snappy</option>
                                         <option value="zstd">zstd</option>
-                                        <option value="flate">flate</option>
                                         <option value="off" langtag="word-compressoff"></option>
                                     </select>
                                     <span class="help-block m-b-none" langtag="info-compressalg"></span>
@@ -372,7 +462,7 @@
                             <button class="btn btn-secondary" onclick="goback()" type="button">
                                 <i class="fa fa-fw fa-lg fa-window-close"></i> <span langtag="word-cancel"></span>
                             </button>
-                            <button class="btn btn-success" onclick="submitform('add', '{{.web_base_url}}/index/addhost', $('form').serializeArray())" type="button">
+                            <button class="btn btn-success" onclick="npsHostRoute.ok() && submitform('add', '{{.web_base_url}}/index/addhost', $('form').serializeArray())" type="button">
                                 <i class="fa fa-fw fa-lg fa-check-circle"></i> <span langtag="word-add"></span>
                             </button>
                         </div>
@@ -391,80 +481,12 @@
     }
     $(function () { toggleHealthCheck($("#health_check input[name='health_check']")[0]); });
 </script>
+<script src="{{.web_base_url}}/static/js/host-route.js?v={{asset "js/host-route.js"}}"></script>
 <script>
     $(function () {
+        npsHostTls.init();
         initCertSuggestion('{{.web_base_url}}/index/certsuggestion', 0);
-        const pemText = document.getElementById("pemText");
-        const pemKey = document.getElementById("pemKey");
 
-        // 阻止浏览器默认打开文件的行为
-        document.addEventListener("dragover", function (event) {
-            event.preventDefault();
-        });
-
-        pemText.addEventListener("drop", function (event) {
-            event.preventDefault();
-            const file = event.dataTransfer.files[0];
-            const reader = new FileReader();
-            reader.onload = function (e) {
-                pemText.value = e.target.result;
-                console.log("Upload pem")
-                $('#edit_form').data('bootstrapValidator').updateStatus('pemText', 'NOT_VALIDATED');
-                $('#edit_form').data('bootstrapValidator').validateField('pemText');
-            }
-            reader.readAsText(file);
-        });
-
-        pemKey.addEventListener("drop", function (event) {
-            event.preventDefault();
-            const file = event.dataTransfer.files[0];
-            const reader = new FileReader();
-            reader.onload = function (e) {
-                pemKey.value = e.target.result;
-                $('#edit_form').data('bootstrapValidator').updateStatus('pemKey', 'NOT_VALIDATED');
-                $('#edit_form').data('bootstrapValidator').validateField('pemKey');
-            }
-            reader.readAsText(file);
-        });
-
-        $("#scheme_select").on("change", function () {
-            if ($("#scheme_select").val() == "all" || $("#scheme_select").val() == "https") {
-                $("#auto_https").css("display", "block")
-                $("#https_just_proxy").css("display", "block")
-                if ($("#https_just_proxy_select").val() == "1") {
-                    $("#tls_offload").css("display", "none")
-                    $("#auto_ssl").css("display", "none")
-                    $("#cert_file").css("display", "none")
-                    $("#key_file").css("display", "none")
-                } else {
-                    $("#tls_offload").css("display", "block")
-                    $("#auto_ssl").css("display", "block")
-                    $("#cert_file").css("display", "block")
-                    $("#key_file").css("display", "block")
-                }
-            } else {
-                $("#tls_offload").css("display", "none")
-                $("#auto_ssl").css("display", "none")
-                $("#cert_file").css("display", "none")
-                $("#key_file").css("display", "none")
-                $("#https_just_proxy").css("display", "none")
-                $("#auto_https").css("display", "none")
-            }
-        })
-
-        $("#https_just_proxy_select").on("change", function () {
-            if ($("#https_just_proxy_select").val() == "1") {
-                $("#tls_offload").css("display", "none")
-                $("#auto_ssl").css("display", "none")
-                $("#cert_file").css("display", "none")
-                $("#key_file").css("display", "none")
-            } else {
-                $("#tls_offload").css("display", "block")
-                $("#auto_ssl").css("display", "block")
-                $("#cert_file").css("display", "block")
-                $("#key_file").css("display", "block")
-            }
-        })
         $("form.resource-form").on('change', function () {
             refreshResourceSections(this);
         });
@@ -473,7 +495,15 @@
     });
 
     function getClientList() {
-        const clientId = "{{.client_id}}"; // 获取 client_id
+        var preset = "{{.client_id}}";
+        if (preset) return initClientPicker(preset);
+        // a sole client is picked for the user
+        $.post("{{.web_base_url}}/client/list", {order: "asc", offset: 0, limit: 2}, function (r) {
+            initClientPicker(r && r.total === 1 && r.rows.length ? String(r.rows[0].Id) : "");
+        }, "json").fail(function () { initClientPicker(""); });
+    }
+
+    function initClientPicker(clientId) {
         $("select[name='client_id']").selectpicker({
             liveSearch: true,
             source: {
@@ -535,4 +565,14 @@
         };
         getClientList();
     }
+
+    // the domain list opens this form with the host filled in ("add route"),
+    // and the location too to override an inherited route on that host
+    (function () {
+        var params = new URLSearchParams(location.search);
+        var host = params.get('host'), loc = params.get('location');
+        if (host) document.querySelector('input[name="host"]').value = host;
+        if (loc) document.querySelector('input[name="location"]').value = loc;
+    })();
+    npsHostRoute.bind(document.querySelector('input[name="location"]').form, {base: '{{.web_base_url}}'});
 </script>

@@ -117,3 +117,27 @@ func TestIndexRateLimitClearMissingResource(t *testing.T) {
 		}
 	}
 }
+
+func TestSavingOpenProxyWarns(t *testing.T) {
+	s, r := newRateLimitService()
+	m, err := s.AddTunnel(TunnelInput{ClientID: 1, Tunnel: &model.Tunnel{Mode: "socks5", Port: 1080}})
+	if err != nil || !m.OpenProxy {
+		t.Fatalf("open socks5: %+v, %v", m, err)
+	}
+	m, err = s.AddTunnel(TunnelInput{ClientID: 2, Tunnel: &model.Tunnel{Mode: "socks5", Port: 1081,
+		UserAuth: &model.MultiAccount{Content: "u=p"}}})
+	if err != nil || m.OpenProxy {
+		t.Fatalf("socks5 with accounts: %+v, %v", m, err)
+	}
+	if m, err = s.AddTunnel(TunnelInput{ClientID: 1, Tunnel: &model.Tunnel{Mode: "tcp", Port: 1234}}); err != nil || m.OpenProxy {
+		t.Fatalf("tcp: %+v, %v", m, err)
+	}
+	r.tunnel.Mode, r.tunnel.Port = "socks5", 1080
+	if m, err = s.EditTunnel(TunnelInput{ID: r.tunnel.Id, ClientID: 1, Tunnel: &model.Tunnel{Mode: "socks5", Port: 1080}}); err != nil || !m.OpenProxy {
+		t.Fatalf("edit open: %+v, %v", m, err)
+	}
+	if m, err = s.EditTunnel(TunnelInput{ID: r.tunnel.Id, ClientID: 1, Access: AccessListInput{White: "10.0.0.0/8"},
+		Tunnel: &model.Tunnel{Mode: "socks5", Port: 1080}}); err != nil || m.OpenProxy {
+		t.Fatalf("edit with whitelist: %+v, %v", m, err)
+	}
+}

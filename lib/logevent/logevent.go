@@ -114,6 +114,14 @@ var (
 	// on npc; resumed adds dur_ms.
 	SessionSuspended = slogx.Def{Name: "session_suspended", Level: debug}
 	SessionResumed   = slogx.Def{Name: "session_resumed", Level: debug}
+	// PipeReplaced event: npc replaces a pipe of a multi-pipe session that
+	// stayed clearly worse than a sibling of its group; server, carrier,
+	// name (the candidate), role (up or down: the direction judged), reason
+	// (loss, queue_delay, delivery, unavailable), source (local or peer:
+	// who measured it), dur_ms (how long it was worse), and the evidence:
+	// loss_pct/best_loss_pct, qdelay_ms/best_qdelay_ms or rate/best_rate
+	// (bytes per second), the best being that of the best sibling.
+	PipeReplaced = slogx.Def{Name: "pipe_replaced", Level: info}
 	// LimitExceeded event: a connection refused by a limit; client, route, kind
 	// (flow, conn, rate, expire, pipes).
 	LimitExceeded = slogx.Def{Name: "limit_exceeded", Level: warn, Bus: true, Limit: "client"}
@@ -230,7 +238,7 @@ var (
 // All is every event of the table.
 var All = []*slogx.Def{
 	&AuthFailed, &LoginFailed, &LoginOK, &BanAdded, &BanRemoved, &AdminAction,
-	&ClientOnline, &ClientOffline, &SessionTakeover, &SessionSuspended, &SessionResumed, &LimitExceeded, &QuotaReached,
+	&ClientOnline, &ClientOffline, &SessionTakeover, &SessionSuspended, &SessionResumed, &PipeReplaced, &LimitExceeded, &QuotaReached,
 	&TunnelDenied, &RelayFailed, &HTTPAccess, &ConnClosed, &TargetDown, &TargetUp,
 	&ClientCreated, &ClientUpdated, &ClientDeleted,
 	&TunnelCreated, &TunnelUpdated, &TunnelStarted, &TunnelStopped, &TunnelDeleted,

@@ -78,7 +78,7 @@
     $.fn.cloudLang = function () {
         $.ajax({
             type: 'GET',
-            url: window.nps.web_base_url + '/static/page/languages.xml?v=' + window.nps.version,
+            url: window.nps.web_base_url + '/static/page/languages.xml?v=' + (window.nps.lang_v || window.nps.version),
             dataType: 'xml',
             success: function (xml) {
                 languages['content'] = xml2json($(xml).children())['content'];
@@ -280,8 +280,8 @@ function initCertSuggestion(url, excludeId) {
     function refresh() {
         var host = $.trim($("input[name='host']").val());
         var scheme = $('#scheme_select').val();
-        if (!host || (scheme !== 'all' && scheme !== 'https') || $('#https_just_proxy_select').val() === '1'
-            || $("select[name='auto_ssl']").val() === '1' || $.trim($('#pemText').val()) || $.trim($('#pemKey').val())) {
+        if (!host || (scheme !== 'all' && scheme !== 'https') || $('#https_mode').val() === 'passthrough'
+            || $('#cert_mode').val() === 'auto' || $.trim($('#pemText').val()) || $.trim($('#pemKey').val())) {
             hide();
             return;
         }
@@ -305,9 +305,10 @@ function initCertSuggestion(url, excludeId) {
         timer = setTimeout(refresh, 300);
     }
     $("input[name='host'], #pemText, #pemKey").on('input', schedule);
-    $("#scheme_select, #https_just_proxy_select, select[name='auto_ssl'], [name='client_id']").on('change', schedule);
+    $("#scheme_select, #https_mode, #cert_mode, [name='client_id']").on('change', schedule);
     $('#cert_suggestion_apply').on('click', function () {
         if (!current) return;
+        $('#cert_mode').selectpicker('val', 'upload').trigger('change');
         $('#pemText').val(current.cert_file);
         $('#pemKey').val(current.key_file);
         hide();
@@ -315,19 +316,19 @@ function initCertSuggestion(url, excludeId) {
     refresh();
 }
 
-function submitform(action, url, postdata, trigger) {
+// submitform sends an action; the risky ones ask first, naming subject (the
+// entry it acts on) when the caller gives one.
+function submitform(action, url, postdata, trigger, subject) {
     var lock = submitScope(trigger);
     if (lock.scope.data('submitting')) return;
-    var reload = false;
+    var reload = false, ask = false;
     switch (action) {
         case 'turn':
         case 'clear':
         case 'delete':
         case 'update':
         case 'kick':
-            var langobj = languages['content']['confirm'][action];
-            var question = (langobj[languages['current']] || langobj[languages['default']] || 'Are you sure you want to ' + action + ' it?');
-            if (!confirm(question)) return;
+            ask = true;
         case 'start':
         case 'stop':
         case 'global':
@@ -338,6 +339,17 @@ function submitform(action, url, postdata, trigger) {
         default:
             return;
     }
+    if (ask) {
+        var langobj = languages['content']['confirm'][action];
+        var question = (langobj && (langobj[languages['current']] || langobj[languages['default']])) || 'Are you sure you want to ' + action + ' it?';
+        npsConfirm(question, function () { sendForm(action, url, postdata, lock, reload); }, {subject: subject, danger: action === 'delete'});
+        return;
+    }
+    if (lock.scope.is('form') && (action === 'add' || action === 'edit') && !npsCheckRequired(lock.scope)) return;
+    sendForm(action, url, postdata, lock, reload);
+}
+
+function sendForm(action, url, postdata, lock, reload) {
     $.each(postdata, function (i, v) {
         if (v['value']) {
             v['value'] = v['value'].trim();
@@ -352,14 +364,35 @@ function submitform(action, url, postdata, trigger) {
         success: function (res) {
             if (res && res.status) {
                 succeeded = true;
-                showMsg(langreply(res.msg), 'success', 1000, function () {
-                    if (reload) {
-                        document.location.reload();
-                    } else {
-                        window.location.href = document.referrer;
-                    }
-                });
+                // a page may take over a save that came back with a warning
+                if (res.warn && !reload && typeof window.npsSaveWarn === 'function' && window.npsSaveWarn(res)) return;
+                var msg = langreply(res.msg);
+                if (res.warn) msg += ', ' + langreply(res.warn);
+                npsFormSaved();
+                var type = res.warn ? 'warning' : 'success';
+                if (reload && action !== 'global' && typeof window.npsRefresh === 'function') {
+                    // a list action: the list reloads its rows in place
+                    unlockSubmit(lock);
+                    showMsg(msg, type, res.warn ? 6000 : 1000);
+                    window.npsRefresh();
+                } else if (reload) {
+                    showMsg(msg, type, 1000, function () { document.location.reload(); });
+                } else if (res.warn) {
+                    // saved with a warning: it is read here before leaving
+                    npsConfirm(msg, npsLeave, {notice: true});
+                } else if (action === 'add' && res.id && typeof window.npsAddedURL === 'function' && window.npsAddedURL(res.id)) {
+                    // a page may send a new entry on to its next step
+                    npsFlash(msg, type);
+                    window.location.replace(window.npsAddedURL(res.id));
+                } else {
+                    npsFlash(msg, type);
+                    npsLeave();
+                }
             } else {
+                // a list puts back what an optimistic switch showed
+                if (reload && typeof window.npsRefresh === 'function') window.npsRefresh();
+                var field = lock.scope.is('form') && npsErrorField(res && res.msg);
+                if (field && npsMarkField(lock.scope, field, langreply(res.msg))) return;
                 showMsg(langreply(res && res.msg), 'error', 5000);
             }
         },
@@ -372,33 +405,101 @@ function submitform(action, url, postdata, trigger) {
     });
 }
 
-// initListBatch reuses single-row APIs and their authorization checks. Selection
-// is page-local; requests are serial and never retried after an ambiguous timeout.
+// listText is a translated string, or fallback before the strings arrive.
+function listText(id, fallback) {
+    var entry = window.languages && languages.content && languages.content[id];
+    return entry && (entry[languages.current] || entry[languages.default]) || fallback;
+}
+
+// listBatchQuestion is the confirmation of a batch action.
+function listBatchQuestion(kind, action, label, count) {
+    var question = listText('info-batchconfirm', 'Apply {action} to {count} selected entries?')
+        .replace('{action}', label).replace('{count}', count);
+    if (kind === 'client' && action === 'delete') question += '\n' + listText('info-batchdeleteclient', 'Deleting clients also deletes their tunnels and domains.');
+    return question;
+}
+
+// runListBatch applies action (start, stop, clear, delete) to rows through
+// the single-row APIs and their authorization checks: one request at a time,
+// never retried after an ambiguous timeout. progress(done, total) reports
+// each request; finish(message, failed) gets the summary.
+function runListBatch(kind, baseURL, action, rows, progress, finish) {
+    var seen = {};
+    rows = rows.filter(function (row) {
+        var id = Number(row.Id);
+        if (!Number.isSafeInteger(id) || id === 0 || seen[id]) return false;
+        return (seen[id] = true);
+    });
+    var completed = 0, succeeded = 0, failures = [];
+    function next() {
+        if (completed === rows.length) {
+            var message = listText('info-batchresult', 'Succeeded: {success}; failed: {failed}')
+                .replace('{success}', succeeded).replace('{failed}', failures.length);
+            if (failures.length) message += '\n' + failures.slice(0, 20).join('\n');
+            finish(message, failures.length > 0);
+            return;
+        }
+        var row = rows[completed], id = Number(row.Id), data = {id: id}, endpoint;
+        // Starting an already running tunnel must not restart its listener
+        // and disconnect sessions merely because the user selected all rows.
+        var settled = action === 'start' && (kind === 'tunnel' ? row.RunStatus === true :
+            kind === 'host' ? row.IsClose === false : row.Status === true);
+        if (settled) {
+            succeeded++;
+            completed++;
+            setTimeout(next, 0);
+            return;
+        }
+        if (kind === 'client') {
+            endpoint = action === 'delete' ? '/client/del' : action === 'clear' ? '/client/clear' : '/client/changestatus';
+            if (action === 'start' || action === 'stop') data.status = action === 'start' ? 1 : 0;
+        } else if (kind === 'host') {
+            endpoint = '/index/' + ({start: 'starthost', stop: 'stophost', clear: 'clearhost', delete: 'delhost'})[action];
+        } else {
+            endpoint = '/index/' + ({start: 'start', stop: 'stop', clear: 'clear', delete: 'del'})[action];
+        }
+        if (action === 'clear') data.mode = 'flow';
+        progress(completed + 1, rows.length);
+        $.ajax({type: 'POST', url: baseURL + endpoint, data: data, timeout: 20000,
+            success: function (res) {
+                if (res && res.status) succeeded++;
+                else failures.push('#' + id + ': ' + langreply(res && res.msg || 'error'));
+            },
+            error: function (xhr, status) { failures.push('#' + id + ': ' + (xhr.statusText || status || 'error')); },
+            complete: function () { completed++; next(); }
+        });
+    }
+    next();
+}
+
+// showBatchResult shows the summary of runListBatch.
+function showBatchResult(message, failed) {
+    showMsg($('<div>').text(message).html().replace(/\n/g, '<br>'), failed ? 'error' : 'success', failed ? 10000 : 2000);
+}
+
+// initListBatch adds the batch bar of the lists to a bootstrap-table list:
+// it shows once rows are checked, with the count and one button per action,
+// the same bar the domain list shows in its select mode. Selection is
+// page-local.
 function initListBatch(kind, baseURL) {
     var table = $('#table'), toolbar = $('#toolbar');
     if (!toolbar.length) return;
     toolbar.addClass('resource-list-toolbar');
-    if (kind === 'client') toolbar.addClass('list-toolbar-stacked');
-    function text(id, fallback) {
-        var entry = languages.content && languages.content[id];
-        return entry && (entry[languages.current] || entry[languages.default]) || fallback;
-    }
-    var controls = $('<div class="list-batch-controls"></div>');
-    var select = $('<select class="form-control" aria-label="Batch action"></select>');
-    [['', 'word-batchaction', 'Batch action'], ['start', 'word-start', 'Start'],
-        ['stop', 'word-stop', 'Stop'], ['clear', 'word-clearflow', 'Clear traffic'],
-        ['delete', 'word-delete', 'Delete']].forEach(function (item) {
-        select.append($('<option></option>').val(item[0]).attr('langtag', item[1]).text(item[2]));
+    var bar = $('<div class="nps-batchbar" hidden><span class="nps-batch-count" aria-live="polite"></span>'
+        + '<span class="nps-batch-actions"></span></div>');
+    [['start', 'word-start'], ['stop', 'word-stop'], ['clear', 'word-clearflow'], ['delete', 'word-delete']].forEach(function (item) {
+        bar.find('.nps-batch-actions').append($('<button type="button" class="nps-btn nps-btn-small"></button>')
+            .toggleClass('nps-danger', item[0] === 'delete').attr('data-batch', item[0])
+            .append($('<span></span>').attr('langtag', item[1])));
     });
-    var button = $('<button type="button" class="btn btn-primary" disabled><span langtag="word-batchexecute">Apply</span></button>');
-    var count = $('<span class="text-muted small text-nowrap" aria-live="polite"></span>');
-    controls.append(select, button, count);
-    toolbar.append(controls);
+    var count = bar.find('.nps-batch-count');
+    toolbar.append(bar);
     var busy = false;
     function update() {
         var n = table.bootstrapTable('getSelections').length;
-        count.text(text('info-batchselected', 'Selected (current page): {count}').replace('{count}', n));
-        button.prop('disabled', busy || !n || !select.val());
+        if (!busy) count.text(listText('info-selectedcount', '{count} selected').replace('{count}', n));
+        bar.prop('hidden', !n && !busy);
+        bar.find('[data-batch]').prop('disabled', busy || !n);
     }
     function reset() {
         if (!busy) table.bootstrapTable('uncheckAll');
@@ -407,75 +508,32 @@ function initListBatch(kind, baseURL) {
     table.on('check.bs.table uncheck.bs.table check-all.bs.table uncheck-all.bs.table', update);
     table.on('page-change.bs.table search.bs.table sort.bs.table load-success.bs.table', reset);
     table.on('post-body.bs.table', update);
-    select.on('change', update);
-    button.on('click', function () {
+    bar.on('click', '[data-batch]', function () {
         if (busy) return;
-        var action = select.val();
-        if (!['start', 'stop', 'clear', 'delete'].includes(action)) return;
+        var action = this.getAttribute('data-batch');
         var selected = table.bootstrapTable('getSelections');
-        var ids = selected.map(function (row) { return Number(row.Id); })
-            .filter(function (id, index, all) { return Number.isSafeInteger(id) && id !== 0 && all.indexOf(id) === index; });
-        if (!ids.length) return;
-        var label = select.find(':selected').text();
-        var question = text('info-batchconfirm', 'Apply {action} to {count} selected entries?')
-            .replace('{action}', label).replace('{count}', ids.length);
-        if (kind === 'client' && action === 'delete') question += '\n' + text('info-batchdeleteclient', 'Deleting clients also deletes their tunnels and domains.');
-        if (!confirm(question)) return;
+        if (!selected.length) return;
+        var label = $(this).text().trim();
+        npsConfirm(listBatchQuestion(kind, action, label, selected.length), function () { runBatch(action, selected); }, {danger: action === 'delete'});
+    });
+    function runBatch(action, selected) {
         busy = true;
         var box = table.closest('.ibox');
         box.attr('aria-busy', 'true').addClass('list-batch-running');
-        select.prop('disabled', true);
-        button.prop('disabled', true);
-        var completed = 0, succeeded = 0, failures = [];
-        function finish() {
+        update();
+        runListBatch(kind, baseURL, action, selected, function (done, total) {
+            count.text(listText('info-batchprogress', 'Processing: {done}/{total}').replace('{done}', done).replace('{total}', total));
+        }, function (message, failed) {
             busy = false;
             box.removeAttr('aria-busy').removeClass('list-batch-running');
-            select.prop('disabled', false);
             table.bootstrapTable('uncheckAll');
             table.bootstrapTable('refresh', {silent: true});
             update();
-            var message = text('info-batchresult', 'Succeeded: {success}; failed: {failed}')
-                .replace('{success}', succeeded).replace('{failed}', failures.length);
-            if (failures.length) message += '\n' + failures.slice(0, 20).join('\n');
-            showMsg($('<div>').text(message).html().replace(/\n/g, '<br>'), failures.length ? 'error' : 'success', failures.length ? 10000 : 2000);
-        }
-        function next() {
-            if (completed === ids.length) { finish(); return; }
-            var id = ids[completed], data = {id: id}, endpoint;
-            var row = selected.find(function (item) { return Number(item.Id) === id; });
-            // Starting an already running tunnel must not restart its listener
-            // and disconnect sessions merely because the user selected all rows.
-            var settled = action === 'start' && (kind === 'tunnel' ? row.RunStatus === true :
-                kind === 'host' ? row.IsClose === false : row.Status === true);
-            if (settled) {
-                succeeded++;
-                completed++;
-                setTimeout(next, 0);
-                return;
-            }
-            if (kind === 'client') {
-                endpoint = action === 'delete' ? '/client/del' : action === 'clear' ? '/client/clear' : '/client/changestatus';
-                if (action === 'start' || action === 'stop') data.status = action === 'start' ? 1 : 0;
-            } else if (kind === 'host') {
-                endpoint = '/index/' + ({start: 'starthost', stop: 'stophost', clear: 'clearhost', delete: 'delhost'})[action];
-            } else {
-                endpoint = '/index/' + ({start: 'start', stop: 'stop', clear: 'clear', delete: 'del'})[action];
-            }
-            if (action === 'clear') data.mode = 'flow';
-            count.text(text('info-batchprogress', 'Processing: {done}/{total}').replace('{done}', completed + 1).replace('{total}', ids.length));
-            $.ajax({type: 'POST', url: baseURL + endpoint, data: data, timeout: 20000,
-                success: function (res) {
-                    if (res && res.status) succeeded++;
-                    else failures.push('#' + id + ': ' + langreply(res && res.msg || 'error'));
-                },
-                error: function (xhr, status) { failures.push('#' + id + ': ' + (xhr.statusText || status || 'error')); },
-                complete: function () { completed++; next(); }
-            });
-        }
-        next();
-    });
+            showBatchResult(message, failed);
+        });
+    }
     update();
-    $('body').setLang('.list-batch-controls');
+    $('body').setLang('.nps-batchbar');
 }
 
 // actualFlow estimates the traffic a flow costs the server: nps counts the
@@ -573,7 +631,7 @@ function showMsg(text, type = 'success', dur = 1500, cb) {
     var isLong = text && text.length > 5;
 
     var svg;
-    if (type === 'error') {
+    if (type === 'error' || type === 'warning') {
         svg = '<svg style="width:3rem;height:3rem;padding:1rem;box-sizing:content-box;" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg"><path d="M696.832 326.656c-12.8-12.8-33.28-12.8-46.08 0L512 465.92 373.248 327.168c-12.8-12.8-33.28-12.8-46.08 0s-12.8 33.28 0 46.08L466.432 512l-139.264 139.264c-12.8 12.8-12.8 33.28 0 46.08s33.28 12.8 46.08 0L512 558.08l138.752 139.264c12.288 12.8 32.768 12.8 45.568 0.512l0.512-0.512c12.8-12.8 12.8-33.28 0-45.568L557.568 512l139.264-139.264c12.8-12.8 12.8-33.28 0-46.08 0 0.512 0 0 0 0zM512 51.2c-254.464 0-460.8 206.336-460.8 460.8s206.336 460.8 460.8 460.8 460.8-206.336 460.8-460.8-206.336-460.8-460.8-460.8z m280.064 740.864c-74.24 74.24-175.104 116.224-280.064 115.712-104.96 0-205.824-41.472-280.064-115.712S115.712 616.96 115.712 512s41.472-205.824 116.224-280.064C306.176 157.696 407.04 115.712 512 116.224c104.96 0 205.824 41.472 280.064 116.224 74.24 74.24 116.224 175.104 115.712 280.064 0.512 104.448-41.472 205.312-115.712 279.552z" fill="#ffffff"></path></svg>';
     } else if (type === 'success') {
         svg = '<svg style="width:3rem;height:3rem;padding:1rem;box-sizing:content-box;" viewBox="0 0 1024 1024"><path d="M384 887.456L25.6 529.056 145.056 409.6 384 648.544 878.944 153.6 998.4 273.056z" fill="#ffffff"/></svg>';;
@@ -581,13 +639,14 @@ function showMsg(text, type = 'success', dur = 1500, cb) {
         svg = '<img style="width:3rem;height:3rem;padding:1rem;box-sizing:content-box;" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMiAzMiIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiBmaWxsPSIjRjlGOUY5Ij4KICA8Y2lyY2xlIGN4PSIxNiIgY3k9IjMiIHI9IjAiPgogICAgPGFuaW1hdGUgYXR0cmlidXRlTmFtZT0iciIgdmFsdWVzPSIwOzM7MDswIiBkdXI9IjFzIiByZXBlYXRDb3VudD0iaW5kZWZpbml0ZSIgYmVnaW49IjAiIGtleVNwbGluZXM9IjAuMiAwLjIgMC40IDAuODswLjIgMC4yIDAuNCAwLjg7MC4yIDAuMiAwLjQgMC44IiBjYWxjTW9kZT0ic3BsaW5lIiAvPgogIDwvY2lyY2xlPgogIDxjaXJjbGUgdHJhbnNmb3JtPSJyb3RhdGUoNDUgMTYgMTYpIiBjeD0iMTYiIGN5PSIzIiByPSIwIj4KICAgIDxhbmltYXRlIGF0dHJpYnV0ZU5hbWU9InIiIHZhbHVlcz0iMDszOzA7MCIgZHVyPSIxcyIgcmVwZWF0Q291bnQ9ImluZGVmaW5pdGUiIGJlZ2luPSIwLjEyNXMiIGtleVNwbGluZXM9IjAuMiAwLjIgMC40IDAuODswLjIgMC4yIDAuNCAwLjg7MC4yIDAuMiAwLjQgMC44IiBjYWxjTW9kZT0ic3BsaW5lIiAvPgogIDwvY2lyY2xlPgogIDxjaXJjbGUgdHJhbnNmb3JtPSJyb3RhdGUoOTAgMTYgMTYpIiBjeD0iMTYiIGN5PSIzIiByPSIwIj4KICAgIDxhbmltYXRlIGF0dHJpYnV0ZU5hbWU9InIiIHZhbHVlcz0iMDszOzA7MCIgZHVyPSIxcyIgcmVwZWF0Q291bnQ9ImluZGVmaW5pdGUiIGJlZ2luPSIwLjI1cyIga2V5U3BsaW5lcz0iMC4yIDAuMiAwLjQgMC44OzAuMiAwLjIgMC40IDAuODswLjIgMC4yIDAuNCAwLjgiIGNhbGNNb2RlPSJzcGxpbmUiIC8+CiAgPC9jaXJjbGU+CiAgPGNpcmNsZSB0cmFuc2Zvcm09InJvdGF0ZSgxMzUgMTYgMTYpIiBjeD0iMTYiIGN5PSIzIiByPSIwIj4KICAgIDxhbmltYXRlIGF0dHJpYnV0ZU5hbWU9InIiIHZhbHVlcz0iMDszOzA7MCIgZHVyPSIxcyIgcmVwZWF0Q291bnQ9ImluZGVmaW5pdGUiIGJlZ2luPSIwLjM3NXMiIGtleVNwbGluZXM9IjAuMiAwLjIgMC40IDAuODswLjIgMC4yIDAuNCAwLjg7MC4yIDAuMiAwLjQgMC44IiBjYWxjTW9kZT0ic3BsaW5lIiAvPgogIDwvY2lyY2xlPgogIDxjaXJjbGUgdHJhbnNmb3JtPSJyb3RhdGUoMTgwIDE2IDE2KSIgY3g9IjE2IiBjeT0iMyIgcj0iMCI+CiAgICA8YW5pbWF0ZSBhdHRyaWJ1dGVOYW1lPSJyIiB2YWx1ZXM9IjA7MzswOzAiIGR1cj0iMXMiIHJlcGVhdENvdW50PSJpbmRlZmluaXRlIiBiZWdpbj0iMC41cyIga2V5U3BsaW5lcz0iMC4yIDAuMiAwLjQgMC44OzAuMiAwLjIgMC40IDAuODswLjIgMC4yIDAuNCAwLjgiIGNhbGNNb2RlPSJzcGxpbmUiIC8+CiAgPC9jaXJjbGU+CiAgPGNpcmNsZSB0cmFuc2Zvcm09InJvdGF0ZSgyMjUgMTYgMTYpIiBjeD0iMTYiIGN5PSIzIiByPSIwIj4KICAgIDxhbmltYXRlIGF0dHJpYnV0ZU5hbWU9InIiIHZhbHVlcz0iMDszOzA7MCIgZHVyPSIxcyIgcmVwZWF0Q291bnQ9ImluZGVmaW5pdGUiIGJlZ2luPSIwLjYyNXMiIGtleVNwbGluZXM9IjAuMiAwLjIgMC40IDAuODswLjIgMC4yIDAuNCAwLjg7MC4yIDAuMiAwLjQgMC44IiBjYWxjTW9kZT0ic3BsaW5lIiAvPgogIDwvY2lyY2xlPgogIDxjaXJjbGUgdHJhbnNmb3JtPSJyb3RhdGUoMjcwIDE2IDE2KSIgY3g9IjE2IiBjeT0iMyIgcj0iMCI+CiAgICA8YW5pbWF0ZSBhdHRyaWJ1dGVOYW1lPSJyIiB2YWx1ZXM9IjA7MzswOzAiIGR1cj0iMXMiIHJlcGVhdENvdW50PSJpbmRlZmluaXRlIiBiZWdpbj0iMC43NXMiIGtleVNwbGluZXM9IjAuMiAwLjIgMC40IDAuODswLjIgMC4yIDAuNCAwLjg7MC4yIDAuMiAwLjQgMC44IiBjYWxjTW9kZT0ic3BsaW5lIiAvPgogIDwvY2lyY2xlPgogIDxjaXJjbGUgdHJhbnNmb3JtPSJyb3RhdGUoMzE1IDE2IDE2KSIgY3g9IjE2IiBjeT0iMyIgcj0iMCI+CiAgICA8YW5pbWF0ZSBhdHRyaWJ1dGVOYW1lPSJyIiB2YWx1ZXM9IjA7MzswOzAiIGR1cj0iMXMiIHJlcGVhdENvdW50PSJpbmRlZmluaXRlIiBiZWdpbj0iMC44NzVzIiBrZXlTcGxpbmVzPSIwLjIgMC4yIDAuNCAwLjg7MC4yIDAuMiAwLjQgMC44OzAuMiAwLjIgMC40IDAuOCIgY2FsY01vZGU9InNwbGluZSIgLz4KICA8L2NpcmNsZT4KICA8Y2lyY2xlIHRyYW5zZm9ybT0icm90YXRlKDE4MCAxNiAxNikiIGN4PSIxNiIgY3k9IjMiIHI9IjAiPgogICAgPGFuaW1hdGUgYXR0cmlidXRlTmFtZT0iciIgdmFsdWVzPSIwOzM7MDswIiBkdXI9IjFzIiByZXBlYXRDb3VudD0iaW5kZWZpbml0ZSIgYmVnaW49IjAuNXMiIGtleVNwbGluZXM9IjAuMiAwLjIgMC40IDAuODswLjIgMC4yIDAuNCAwLjg7MC4yIDAuMiAwLjQgMC44IiBjYWxjTW9kZT0ic3BsaW5lIiAvPgogIDwvY2lyY2xlPgo8L3N2Zz4K" />';
     }
 
-    var clickable = (type === 'error' || type === 'success');
+    var clickable = (type === 'error' || type === 'warning' || type === 'success');
     var w = document.createElement('div');
     w.id = 'wangmarket_loading';
-    w.style = 'position:fixed;top:0;z-index: 2147483647;width:100%;height:100%;display:flex;flex-direction:column;justify-content:center;align-items:center';
+    // the overlay lets clicks through; only the message itself takes them
+    w.style = 'position:fixed;top:0;z-index: 2147483647;width:100%;height:100%;display:flex;flex-direction:column;justify-content:center;align-items:center;pointer-events:none';
     w.innerHTML =
       '<div id="loading">'
-        +'<div id="loading_box" style="background-color:#2e2d3c;border-radius:0.3rem;opacity:0.8;min-width:6rem;min-height:4.8rem;max-width:20rem;display:flex;flex-wrap:wrap;align-items:center;'
+        +'<div id="loading_box" style="pointer-events:auto;background-color:#2e2d3c;border-radius:0.3rem;opacity:0.8;min-width:6rem;min-height:4.8rem;max-width:20rem;display:flex;flex-wrap:wrap;align-items:center;'
           +(!isLong? 'flex-direction:column;':'') + (clickable ? 'cursor:pointer;' : '') +'">'
           +'<div style="display:flex;">'+svg+'</div>'
           +'<div style="font-size:1rem;box-sizing:border-box;color:white;flex:1;padding:1rem;'+(!isLong? 'padding-top:0;':'')+'">'
@@ -658,9 +717,10 @@ function resetPageSettings() {
     var entry = languages.content && languages.content['info-resetpageconfirm'];
     var question = entry && (entry[languages.current] || entry[languages.default]) ||
         'Clear the page settings saved in this browser and restore the defaults? Theme, language and sign-in are kept.';
-    if (!confirm(question)) return;
-    npsClearLocal(['nps-theme', 'nps-lang']);
-    location.reload();
+    npsConfirm(question, function () {
+        npsClearLocal(['nps-theme', 'nps-lang']);
+        location.reload();
+    });
 }
 
 // accessListDetail summarizes source access lists without expanding their rules.
@@ -668,10 +728,10 @@ function accessListDetail(row) {
     var list = function (items) {
         return '<span langtag="word-' + (items && items.length ? 'yes' : 'no') + '"></span>';
     };
-    return '<b langtag="word-iplistpriority"></b>: <span langtag="' + (row.IpListPriority === 1 ? 'word-allowfirst' : 'word-denyfirst') + '"></span>&emsp;'
-        + '<b langtag="word-blackiplist"></b>: ' + list(row.BlackIpList) + '&emsp;'
-        + '<b langtag="word-whiteiplist"></b>: ' + list(row.WhiteIpList) + '&emsp;'
-        + '<b langtag="word-registeredonly"></b>: <span langtag="word-' + (row.RegisteredOnly ? 'yes' : 'no') + '"></span>&emsp;<br/><br/>';
+    return detailItem('word-iplistpriority', '<span langtag="' + (row.IpListPriority === 1 ? 'word-allowfirst' : 'word-denyfirst') + '"></span>')
+        + detailItem('word-blackiplist', list(row.BlackIpList))
+        + detailItem('word-whiteiplist', list(row.WhiteIpList))
+        + detailItem('word-registeredonly', '<span langtag="word-' + (row.RegisteredOnly ? 'yes' : 'no') + '"></span>');
 }
 
 function escapeHtml(str) {
@@ -756,11 +816,186 @@ function setResourceSectionsExpanded(form, expanded) {
     $(form).find('details.resource-advanced:not([hidden])').prop('open', expanded);
 }
 
-function resourceDetailSection(title, content) {
-    if (!content) return '';
-    content = content.replace(/(?:<br\s*\/?>\s*){2,}/gi, '<br>')
-        .replace(/(?:<br\s*\/?>(?:\s|&emsp;)*)+$/gi, '');
-    return '<section class="resource-detail-section">'
-        + '<h4 class="resource-detail-title" langtag="' + escapeHtml(title) + '"></h4>'
-        + '<div class="resource-detail-body' + (title === 'section-commands' ? ' resource-detail-commands' : '') + '">' + content + '</div></section>';
+// Entry details are one grid of titled sections holding name/value pairs;
+// every list builds them with these helpers. A wide section spans the grid
+// for blocks such as commands or pipe tables.
+function detailItem(label, value) {
+    return '<div class="nps-kv"><dt langtag="' + escapeHtml(label) + '"></dt><dd>' + value + '</dd></div>';
 }
+
+function detailSection(title, items, wide) {
+    if (!items) return '';
+    return '<section' + (wide ? ' class="nps-detail-wide"' : '') + '><h4 langtag="' + escapeHtml(title) + '"></h4>'
+        + (wide ? '<div>' + items + '</div>' : '<dl>' + items + '</dl>') + '</section>';
+}
+
+function detailGrid(sections) {
+    return '<div class="nps-detail">' + sections + '</div>';
+}
+
+// npsConfirm asks in the page's own dialog and calls onOk only on OK.
+// opts.subject names the entry the action touches; opts.danger marks a
+// deletion. Escape, Cancel or a click outside answer no.
+function npsConfirm(question, onOk, opts) {
+    opts = opts || {};
+    var dlg = document.getElementById('nps-confirm');
+    if (!dlg) {
+        dlg = document.createElement('dialog');
+        dlg.id = 'nps-confirm';
+        dlg.className = 'nps-confirm';
+        dlg.innerHTML = '<form method="dialog"><p class="nps-confirm-q"></p><p class="nps-confirm-subject"></p>'
+            + '<div class="nps-confirm-actions"><button value="no" class="nps-btn" type="submit" langtag="word-cancel"></button>'
+            + '<button value="yes" class="nps-btn nps-btn-primary" type="submit" langtag="word-ok"></button></div></form>';
+        document.body.appendChild(dlg);
+        dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.close('no'); });
+        $('body').setLang('#nps-confirm');
+    }
+    $(dlg).find('.nps-confirm-q').text(question);
+    $(dlg).find('.nps-confirm-subject').text(opts.subject || '').toggle(!!opts.subject);
+    $(dlg).find('button[value=yes]').toggleClass('nps-danger', !!opts.danger).toggleClass('nps-btn-primary', !opts.danger);
+    $(dlg).find('button[value=no]').toggle(!opts.notice);
+    dlg.returnValue = '';
+    // a notice has no "no": any way of closing it goes on
+    dlg.onclose = function () { if (opts.notice || dlg.returnValue === 'yes') onOk(); };
+    dlg.showModal();
+    $(dlg).find('button[value=' + (opts.danger && !opts.notice ? 'no' : 'yes') + ']').trigger('focus');
+}
+
+// Edit forms: the save bar stays in reach, Ctrl/Cmd+Enter saves, and
+// leaving with unsaved changes asks first. The form state is taken at the
+// first user interaction, after the page has filled its fields.
+var npsFormLeaving = false;
+function npsFormSaved() { npsFormLeaving = true; }
+$(function () {
+    var form = $('form.resource-form, form.global-form').first();
+    if (!form.length) return;
+    var save = form.find('.btn-success').first();
+    if (!save.length) return;
+    save.closest('.form-group').addClass('nps-form-actions');
+    var start = null;
+    // only the user's own input counts: page scripts focus and fill fields too
+    form.on('focusin mousedown keydown', function (e) {
+        if (start === null && e.originalEvent && e.originalEvent.isTrusted) start = form.serialize();
+    });
+    form.on('keydown', function (e) {
+        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save[0].click(); }
+    });
+    window.addEventListener('beforeunload', function (e) {
+        if (npsFormLeaving || start === null || form.serialize() === start) return;
+        e.preventDefault();
+        e.returnValue = '';
+    });
+});
+
+// Lift the no-animation guard once the page has laid itself out.
+$(window).on('load', function () {
+    requestAnimationFrame(function () { requestAnimationFrame(function () { $('body').removeClass('nps-preload'); }); });
+});
+
+// A yes/no choice in a form is a switch: the select stays as the form value
+// (its name, value and change handlers are untouched) and is hidden behind
+// a switch button. Code that sets the select's value without a change event
+// triggers 'nps:sync' on it.
+function npsYesNoSwitches(root) {
+    $(root).find('select').each(function () {
+        var sel = $(this), opts = sel.find('option');
+        var yes = opts.filter('[langtag="word-yes"]'), no = opts.filter('[langtag="word-no"]');
+        if (opts.length !== 2 || !yes.length || !no.length || sel.data('npsSwitch')) return;
+        var label = sel.closest('.form-group').find('label').first();
+        var btn = $('<button type="button" class="nps-switch nps-form-switch" role="switch"></button>');
+        if (label.attr('langtag')) btn.attr('aria-labelledby', label.attr('id') || label.attr('id', 'lbl-' + sel.attr('name')).attr('id'));
+        function sync() { btn.attr('aria-checked', sel.val() === yes.val() ? 'true' : 'false'); }
+        btn.on('click', function () { sel.val(sel.val() === yes.val() ? no.val() : yes.val()).trigger('change'); });
+        sel.on('change nps:sync', sync);
+        // bootstrap-select may have wrapped it already
+        if (sel.parent().hasClass('bootstrap-select') && $.fn.selectpicker) sel.selectpicker('destroy');
+        sel.removeClass('selectpicker').data('npsSwitch', true).hide().after(btn);
+        sync();
+    });
+}
+$(function () { npsYesNoSwitches('form.resource-form, form.global-form'); });
+
+// Field errors: a missing required field, or a reply the server ties to a
+// field, is shown under that field instead of in a passing message.
+function npsClearFieldErrors(form) {
+    $(form).find('.nps-field-invalid').removeClass('nps-field-invalid');
+    $(form).find('.nps-field-error').remove();
+}
+
+function npsMarkField(form, name, message, keep) {
+    var el = $(form).find('[name="' + name + '"]').first();
+    var group = el.closest('.form-group');
+    if (!el.length || !group.length) return false;
+    if (!keep) npsClearFieldErrors(form);
+    group.addClass('nps-field-invalid');
+    $('<span class="help-block nps-field-error" role="alert"></span>').text(message).appendTo(el.closest('div'));
+    el.closest('details').prop('open', true);
+    el.one('input change', function () { group.removeClass('nps-field-invalid').find('.nps-field-error').remove(); });
+    return true;
+}
+
+// npsCheckRequired marks every shown required field left empty and brings
+// the first into view; it reports whether the form may be sent.
+function npsCheckRequired(form) {
+    npsClearFieldErrors(form);
+    var first = null, text = listText('info-required', 'Required');
+    $(form).find('[required]').each(function () {
+        var group = $(this).closest('.form-group');
+        if (this.disabled || !group.is(':visible') || $.trim($(this).val() || '')) return;
+        npsMarkField(form, this.name, text, true);
+        if (!first) first = group;
+    });
+    if (!first) return true;
+    first[0].scrollIntoView({block: 'center', behavior: 'smooth'});
+    first.find('input, textarea, button.dropdown-toggle').first().trigger('focus');
+    return false;
+}
+
+// npsErrorField names the field a server reply is about, if any.
+function npsErrorField(msg) {
+    msg = String(msg || '').toLowerCase();
+    if (/client (can not be found|is not exist|id not found)/.test(msg)) return 'client_id';
+    if (msg.indexOf('port cannot be opened') >= 0) return 'port';
+    if (msg.indexOf('host has exist') >= 0) return 'host';
+    if (msg.indexOf('vkey duplicate') >= 0) return 'vkey';
+    if (msg.indexOf('registration key duplicate') >= 0) return 'register_key';
+    if (msg.indexOf('web login username duplicate') >= 0) return 'web_username';
+    return '';
+}
+
+// After a save the form gives way to the list it came from: back in history
+// when that list is the page before, else the list of the entry's kind. The
+// list reloads its rows when shown again from the history cache.
+function npsLeave() {
+    var target = '';
+    try {
+        var from = new URL(document.referrer);
+        if (from.origin === location.origin && from.pathname !== location.pathname) target = document.referrer;
+    } catch (e) { /* no referrer */ }
+    if (target && history.length > 1) { history.back(); return; }
+    location.replace(target || npsListURL());
+}
+
+function npsListURL() {
+    var base = (window.nps && nps.web_base_url) || '', path = location.pathname.slice(base.length);
+    if (path.indexOf('/client/') === 0) return base + '/client/list';
+    if (/host/.test(path)) return base + '/index/hostlist';
+    var list = {tcp: 'tcp', udp: 'udp', mixProxy: 'mix', secret: 'secret'}[$('#type').val()];
+    return base + '/index/' + (list || 'tcp');
+}
+
+// npsFlash carries a message to the next page shown.
+function npsFlash(msg, type) {
+    try { sessionStorage.setItem('nps-flash', JSON.stringify({msg: msg, type: type})); } catch (e) { /* shown nowhere */ }
+}
+function npsShowFlash() {
+    var f = null;
+    try { f = JSON.parse(sessionStorage.getItem('nps-flash') || 'null'); sessionStorage.removeItem('nps-flash'); } catch (e) { return; }
+    if (f && f.msg) showMsg(f.msg, f.type || 'success', 1500);
+}
+$(npsShowFlash);
+window.addEventListener('pageshow', function (e) {
+    if (!e.persisted) return;
+    npsShowFlash();
+    if (typeof window.npsRefresh === 'function') window.npsRefresh();
+});

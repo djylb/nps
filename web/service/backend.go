@@ -57,6 +57,9 @@ type Runtime interface {
 	PingClient(int, string) int
 	DisconnectClient(int)
 	ClientConnected(int) bool
+	// RefreshClientState sets what the bridge knows of the client now:
+	// connected, version, carrier, addresses, link, updatable.
+	RefreshClientState(*model.Client)
 	// ClientLink describes how a client's core sessions are carried now;
 	// nil without one.
 	ClientLink(int) *model.ClientLink
@@ -312,6 +315,8 @@ func (offlineRuntime) PingClient(int, string) int { return -1 }
 func (offlineRuntime) DisconnectClient(int) {}
 
 func (offlineRuntime) ClientConnected(int) bool { return false }
+
+func (offlineRuntime) RefreshClientState(*model.Client) {}
 
 func (offlineRuntime) ClientLink(int) *model.ClientLink { return nil }
 

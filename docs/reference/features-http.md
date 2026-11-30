@@ -4,7 +4,7 @@
 
 ## 自动证书
 
-开启后，nps 为这个域名自动申请并续签 HTTPS 证书。要求 nps 监听 80 或 443 端口，并且这两个端口能从公网访问。证书颁发机构、邮箱和缓存位置用 `ssl_ca`、`ssl_email`、`ssl_path` 设置；`force_auto_ssl=true` 时对所有域名强制申请，见[服务端配置](/reference/server-config.md)。证书和 HTTPS 的整体用法见[HTTPS 与反向代理](/guide/server/https-and-proxy.md)。
+在“证书来源”里选择。选中后，nps 为这个域名自动申请并续签 HTTPS 证书。要求 nps 监听 80 或 443 端口，并且这两个端口能从公网访问。证书颁发机构、邮箱和缓存位置用 `ssl_ca`、`ssl_email`、`ssl_path` 设置；`force_auto_ssl=true` 时对所有域名强制申请，见[服务端配置](/reference/server-config.md)。证书和 HTTPS 的整体用法见[HTTPS 与反向代理](/guide/server/https-and-proxy.md)。
 
 ## 自动 HTTPS (308)
 
@@ -16,11 +16,11 @@
 
 ## TLS 直通（由后端解密）
 
-按首个 TLS 握手里的域名（SNI）分流，nps 不解密，数据原样交给后端，由后端完成握手和证书校验。
+在“HTTPS 处理方式”里选择。按首个 TLS 握手里的域名（SNI）分流，nps 不解密，数据原样交给后端，由后端完成握手和证书校验。
 
 ## TLS 终止（解密转发）
 
-按 SNI 分流，在 nps 完成 TLS 握手并用这里配置的证书，再把解密后的明文原样转给后端。只做解密传输，不做应用层处理。
+在“HTTPS 处理方式”里选择。按 SNI 分流，在 nps 完成 TLS 握手并用这里配置的证书，再把解密后的明文原样转给后端。只做解密传输，不做应用层处理。
 
 ## Proxy Protocol
 
@@ -91,19 +91,33 @@ https://www.example.com${request_uri}
 
 ## URL 路由与 URL 重写
 
-“URL 路由”让一个域名下不同路径转发到不同目标：填写路径前缀，只有以它开头的请求走这条规则，留空则不限。同一个域名可以建多条规则，路由更长的优先匹配。
+“URL 路由”让一个域名下不同路径转发到不同目标：可写前缀、`= ` 精确、`^~ ` 前缀、`~ ` 或 `~* ` 正则，留空即 `/`。次序与写法见[域名转发](/guide/tunnels/domain-forwarding.md#url-路由与次序)。
 
-“URL 重写”把请求路径里匹配到的 URL 路由前缀替换成填写的内容；nps 会自动加上 `X-Original-Path` 请求头，告诉后端浏览器请求的原始路径。例如：
+“转发到后端的路径”（`path_rewrite`）是一个模板，写出发往后端的整条路径；留空即保持原路径。nps 会加上 `X-Original-Path` 请求头，告诉后端原始路径。查询串保留。模板里可用：
 
-| URL 路由 | URL 重写 | 请求 | 到达后端 |
+| 变量 | 含义 | 适用 |
+| --- | --- | --- |
+| `${path}` | 规范化后的请求路径 | 全部 |
+| `${suffix}` | 匹配的前缀之后的部分，非空时以 `/` 开头；紧跟在 `/` 后时两个 `/` 合为一个 | 前缀、`^~`；精确时为空 |
+| `$1`-`$9`、`${1}`、`${名称}` | 正则的捕获组 | 正则 |
+| `$$` | 一个 `$` | 全部 |
+
+模板须以 `/`、`${path}` 或 `${suffix}` 开头，结果不以 `/` 开头时补一个；用了该类型没有的变量时保存失败。例如：
+
+| URL 路由 | 模板 | 请求 | 到达后端 |
 | --- | --- | --- | --- |
-| `/path/` | `/` | `/path/index.html` | `/index.html` |
-| `/xml` | `/path/list.xml` | `/xml` | `/path/list.xml` |
-| `/ws` | `/websocket` | `/ws` | `/websocket` |
+| `/api/` | `${suffix}`（去掉前缀） | `/api/x?q=1` | `/x?q=1` |
+| `/api/` | `/v2${suffix}`（换前缀） | `/api/x` | `/v2/x` |
+| `/` | `/app${path}`（加前缀） | `/x` | `/app/x` |
+| `= /xml` | `/path/list.xml` | `/xml` | `/path/list.xml` |
+| `~ ^/api/(v\d+)/(.*)$` | `/internal/$1/$2` | `/api/v1/users` | `/internal/v1/users` |
+| `~ ^/u/(?P<id>\d+)` | `/users/${id}` | `/u/42` | `/users/42` |
+
+0.35.6 及以前，前缀记录的 `path_rewrite` 是“替换前缀的内容”。升级后已存的记录和导入的配置自动转换：前缀记录 `V` 变为 `V${suffix}`，精确记录不变，正则记录不变，原值中的 `$` 转为 `$$`；结果与原来相同。旧版 npc 上报的域名也按此转换。
 
 ## 泛域名
 
-域名写成 `*.proxy.com`，`a.proxy.com`、`b.proxy.com` 等都会转发到同一目标。
+域名写成 `*.proxy.com`，`a.proxy.com`、`b.proxy.com` 等都会转发到同一目标。已有记录的具体域名（如 `a.proxy.com`）只用自己的记录，除非泛域名记录开启了“应用到所有子域”。
 
 ## 站点保护
 

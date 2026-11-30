@@ -19,13 +19,13 @@
 
 ### 自动证书
 
-在域名上开启“自动证书”后，如果 nps 监听 80 或 443，会自动申请并续签（证书机构需要从公网访问你的 80 或 443 端口来验证域名）。相关配置：`ssl_email`、`ssl_ca`（`LetsEncrypt`、`ZeroSSL`、`GoogleTrust`）、`ssl_zerossl_api`、`ssl_path`。`force_auto_ssl=true` 强制所有域名自动申请，需自行确保 80、443 可达。申请成功或失败都会在日志里留下 `cert_issued`、`cert_failed` 事件，失败时怎么查见[排错](/guide/server/troubleshooting.md)。
+在域名的“证书来源”里选“自动证书”后，如果 nps 监听 80 或 443，会自动申请并续签（证书机构需要从公网访问你的 80 或 443 端口来验证域名）。相关配置：`ssl_email`、`ssl_ca`（`LetsEncrypt`、`ZeroSSL`、`GoogleTrust`）、`ssl_zerossl_api`、`ssl_path`。`force_auto_ssl=true` 强制所有域名自动申请，需自行确保 80、443 可达。申请成功或失败都会在日志里留下 `cert_issued`、`cert_failed` 事件，失败时怎么查见[排错](/guide/server/troubleshooting.md)。
 
 ## 由后端处理 HTTPS
 
-证书放在内网的后端上时，在网页域名转发的添加或编辑页，把 **“TLS 直通（由后端解密）”** 设为“是”，**“目标类型 (HTTP/HTTPS)”** 选 HTTPS。nps 只按域名（SNI）分流，数据原样转给后端，不解密，所以后端必须自己配置证书。多个站点共用同一证书和 IP 时，建议后端关闭 HTTP/2。
+证书放在内网的后端上时，在网页域名转发的添加或编辑页，把 **“HTTPS 处理方式”** 选为“TLS直通”，**“目标类型 (HTTP/HTTPS)”** 选 HTTPS。nps 只按域名（SNI）分流，数据原样转给后端，不解密，所以后端必须自己配置证书。多个站点共用同一证书和 IP 时，建议后端关闭 HTTP/2。
 
-页面上还有“TLS 终止（解密转发）”：nps 只处理 TLS 握手，把解密后的数据转给后端。
+“HTTPS 处理方式”还可以选“TLS终止”：nps 只处理 TLS 握手，把解密后的数据转给后端。
 
 ## Nginx 反向代理 NPS
 

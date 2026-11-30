@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/djylb/nps/lib/clock"
+	"github.com/djylb/nps/lib/install"
 	"github.com/djylb/nps/lib/logevent"
 	"github.com/djylb/nps/lib/model"
 	"github.com/djylb/nps/lib/servercfg"
@@ -68,6 +69,11 @@ func ApplyNTP(cfg *servercfg.Snapshot) {
 	go clock.Sync()
 }
 
+// ApplyUpdateMirrors hands the extra update mirrors of cfg to lib/install.
+func ApplyUpdateMirrors(cfg *servercfg.Snapshot) error {
+	return install.SetUpdateMirrors(cfg.App.UpdateMirrors)
+}
+
 // ApplyLimits hands the flow and history settings to lib/model.
 func ApplyLimits(cfg *servercfg.Snapshot) {
 	model.SetFlowLimitActual(cfg.Feature.FlowLimitActual)
@@ -88,6 +94,9 @@ func (s *Server) builtinAppliers() []servercfg.Applier {
 		{Name: "ntp", Settings: []string{"ntp_server", "ntp_interval"}, Apply: func(_, cur *servercfg.Snapshot) error {
 			ApplyNTP(cur)
 			return nil
+		}},
+		{Name: "update mirrors", Settings: []string{"update_mirrors"}, Apply: func(_, cur *servercfg.Snapshot) error {
+			return ApplyUpdateMirrors(cur)
 		}},
 		{Name: "timezone", Settings: []string{"timezone"}, Apply: restart},
 		{Name: "dns", Settings: []string{"dns_server"}, Apply: restart},

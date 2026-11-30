@@ -7,7 +7,7 @@
                     <h5 langtag="word-globalparam"></h5>
                 </div>
                 <div class="ibox-content">
-                    <form class="form-horizontal">
+                    <form class="form-horizontal global-form">
                         <p class="help-block m-b-md" langtag="info-globaliplist"></p>
                         <div class="form-group" id="ip_list_priority">
                             <label class="control-label font-bold" langtag="word-iplistpriority"></label>
@@ -136,7 +136,7 @@
 </div>
 
 <script>
-    function importConfig(btn) {
+    function importConfig(btn, ok) {
         var $btn = $(btn), file = $('#config_import_file')[0].files[0];
         if ($btn.data('busy')) return;
         if (!file) {
@@ -144,7 +144,7 @@
             return;
         }
         var langobj = languages['content']['confirm']['importconfig'];
-        if (!confirm(langobj[languages['current']] || langobj[languages['default']])) return;
+        if (!ok) { npsConfirm(langobj[languages['current']] || langobj[languages['default']], function () { importConfig(btn, true); }, {danger: true}); return; }
         var form = new FormData();
         $btn.data('busy', true).addClass('disabled');
         var reader = new FileReader();
@@ -206,11 +206,11 @@
         });
     }
 
-    function updateGeoData(btn, name) {
+    function updateGeoData(btn, name, ok) {
         var $btn = $(btn);
         if ($btn.data('busy')) return;
         var langobj = languages['content']['confirm']['updategeo'];
-        if (!confirm(langobj[languages['current']] || langobj[languages['default']])) return;
+        if (!ok) { npsConfirm(langobj[languages['current']] || langobj[languages['default']], function () { updateGeoData(btn, name, true); }); return; }
         $btn.data('busy', true).addClass('disabled');
         $btn.find('i').attr('class', 'fa fa-fw fa-spinner fa-spin');
         $.ajax({

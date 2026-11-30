@@ -6,6 +6,7 @@ import (
 	"net"
 	"time"
 
+	"github.com/djylb/compress"
 	"github.com/djylb/nps/internal/coreproto/coreapi"
 	"github.com/djylb/nps/internal/coreproto/wire"
 	"github.com/zmuxio/zmux-go"
@@ -171,18 +172,21 @@ func wrapLink(lc *linkConn, o wire.StreamOpen, zc *zmux.Conn, limits CompressLim
 }
 
 // chooseCompress is the first algorithm of want the peer can decompress, 0
-// for none (§7.2).
+// for none (§7.2). Names and numbers the compressor lacks, flate among them,
+// are skipped.
 func chooseCompress(want []string, peer []uint64) uint64 {
+	if len(want) == 0 {
+		return 0 // the library would pick the peer's first: compression is only on request
+	}
+	var wanted []compress.Alg
 	for _, name := range want {
-		id, ok := compressNames[name]
-		if !ok {
-			continue
+		if id, ok := compressNames[name]; ok {
+			wanted = append(wanted, libAlg(id))
 		}
-		for _, a := range peer {
-			if a == id {
-				return id
-			}
-		}
+	}
+	// wanted may be empty when every name is unknown: nothing then, not the peer's pick.
+	if a := codecs.Choose(wanted, libAlgs(peer)); len(wanted) > 0 && a != compress.None {
+		return wireAlg(a)
 	}
 	if len(want) > 0 {
 		log.Debug("compression not supported by the peer", "detail", want[0])

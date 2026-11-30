@@ -25,16 +25,16 @@ const (
 	testMachines = `"machines":[{"start":0,"states":[{"record":{"pad":37}}]}]`
 )
 
-func budgetBundle(def, ws int) string {
-	b := func(n int) string { return `"budget":{"wire":{"initial":` + strconv.Itoa(n) + `}}` }
-	return `{"kinds":{"default":[{` + testHandshakes + `,` + testMachines + `,` + b(def) + `}],` +
-		`"websocket":[{` + testMachines + `,` + b(ws) + `}]}}`
+func budgetBundle(n int) string {
+	b := `{"wire":{"ceiling":` + strconv.Itoa(n) + `,"initial":` + strconv.Itoa(n) + `}}`
+	return `{"session_budget":{"up":` + b + `,"down":` + b + `},"kinds":{"default":[{` + testHandshakes + `,` + testMachines + `}],` +
+		`"websocket":[{` + testMachines + `}]}}`
 }
 
 // wireLog records the sizes of the first writes and reads of each carrier.
 type wireLog struct {
-	mu    sync.Mutex
 	conns []*loggedConn
+	mu    sync.Mutex
 }
 
 type loggedConn struct {
@@ -149,7 +149,7 @@ func TestShapingNeedsCapability(t *testing.T) {
 // directions and on the handshake messages.
 func TestShapingBothDirectionsAndHandshake(t *testing.T) {
 	e := start(t, "tcp", shapedRecord(1, "key-1", true))
-	e.a.SetShaping([]byte(budgetBundle(100000, 200000)))
+	e.a.SetShaping([]byte(budgetBundle(100000)))
 	d, l := loggedDialer(e, "key-1", false)
 
 	cs := e.dial(d)
@@ -168,8 +168,19 @@ func TestShapingBothDirectionsAndHandshake(t *testing.T) {
 	ping(t, cs.zc)
 	ping(t, s.zc)
 	cst, sst := cs.zc.ShapingStats(), s.zc.ShapingStats()
-	if cst.WireSpent == 0 || sst.WireSpent == 0 {
+	if cs.zc.ShapingMeters().ConsumedBytes == 0 || s.zc.ShapingMeters().ConsumedBytes == 0 {
 		t.Fatalf("records not padded: client %+v, server %+v", cst, sst)
+	}
+	// Wire is the record padding and cover plus the handshake padding; cover
+	// may still run, so it lies between two meter readings.
+	total := func() (uint64, uint64) {
+		m := s.zc.ShapingMeters()
+		return m.ConsumedBytes + m.Handshake.ConsumedBytes, m.Handshake.ConsumedBytes
+	}
+	lo, hs := total()
+	got := s.ShapingStats().Wire
+	if hi, _ := total(); got < lo || got > hi || hs == 0 {
+		t.Fatalf("Wire %d, want records plus handshake in [%d, %d] (handshake %d)", got, lo, hi, hs)
 	}
 	t.Logf("client %+v meters %+v", cst, cs.zc.ShapingMeters())
 	t.Logf("server %+v meters %+v", sst, s.zc.ShapingMeters())
@@ -195,14 +206,14 @@ func TestShapingBothDirectionsAndHandshake(t *testing.T) {
 	if clientPlan(cs2) != d.plan() {
 		t.Fatal("the same bundle was installed again")
 	}
-	if cs2.zc.ShapingMeters().WireSpent == 0 || s2.zc.ShapingMeters().WireSpent == 0 {
+	if cs2.zc.ShapingMeters().ConsumedBytes == 0 || s2.zc.ShapingMeters().ConsumedBytes == 0 {
 		t.Fatal("not shaped from the start")
 	}
 }
 
 func TestShapingJoinMessages(t *testing.T) {
 	e := start(t, "tcp", shapedRecord(1, "key-1", true))
-	e.a.SetShaping([]byte(budgetBundle(100000, 200000)))
+	e.a.SetShaping([]byte(budgetBundle(100000)))
 	d, l := loggedDialer(e, "key-1", true)
 	cs := e.dial(d)
 	e.waitOnline()
@@ -228,7 +239,7 @@ func TestShapingOffChangesNothing(t *testing.T) {
 	measure := func(t *testing.T, on, source bool) [4]int {
 		e := start(t, "tcp", shapedRecord(1, "key-1", on))
 		if source {
-			e.a.SetShaping([]byte(budgetBundle(100000, 200000)))
+			e.a.SetShaping([]byte(budgetBundle(100000)))
 		}
 		d, l := loggedDialer(e, "key-1", true)
 		cs := e.dial(d)
@@ -254,34 +265,40 @@ func TestShapingOffChangesNothing(t *testing.T) {
 		return [4]int{h0, r0, h1, r1}
 	}
 	off, none := measure(t, false, true), measure(t, true, false)
-	if off != none {
+	// The handshake reply carries GREASE transport parameters (a random ID
+	// and 0 to 16 random bytes), so it varies by up to greaseSpread; the
+	// other messages are exact.
+	const greaseSpread = 19
+	if off[0] != none[0] || off[2] != none[2] || off[3] != none[3] || max(off[1]-none[1], none[1]-off[1]) > greaseSpread {
 		t.Fatalf("switch off %v, no bundle %v", off, none)
 	}
 	t.Logf("hello, reply, join hello, join reply: %v", off)
 }
 
-func TestShapingBudgetFollowsBootCarrier(t *testing.T) {
-	p, err := newShapingPlan([]byte(budgetBundle(100000, 200000)))
+// The session budget is the session_budget of the direction a role sends,
+// whatever carrier the session started on.
+func TestShapingBudgetIsSessionWide(t *testing.T) {
+	p, err := newShapingPlan([]byte(budgetBundle(100000)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct {
-		kind zmux.CarrierKind
-		want uint64
-	}{{0, 100000}, {zmux.CarrierWebSocket, 200000}, {zmux.CarrierQUIC, 100000}} {
-		_, b := p.sessionShaper(tc.kind)
-		if got := b().Wire.Initial; got != tc.want {
-			t.Fatalf("kind %d: budget %d, want %d", tc.kind, got, tc.want)
+	for _, role := range []zmux.Role{zmux.RoleClient, zmux.RoleServer} {
+		pol := p.sessionPolicy(role)
+		if pol == nil || pol.DirectionBudget == nil || pol.DirectionBudget(role) == nil {
+			t.Fatalf("role %v: no session budget", role)
+		}
+		if got := pol.DirectionBudget(role)().Wire.Initial; got != 100000 {
+			t.Fatalf("role %v: budget %d, want 100000", role, got)
 		}
 	}
-	if f, b := (*shapingPlan)(nil).sessionShaper(0); f != nil || b != nil {
+	if (*shapingPlan)(nil).sessionPolicy(zmux.RoleClient) != nil {
 		t.Fatal("no bundle: shaper given")
 	}
 }
 
 func TestShapingBudgetOnRealCarriers(t *testing.T) {
 	e := start(t, "tcp", shapedRecord(1, "key-1", true))
-	e.a.SetShaping([]byte(budgetBundle(100000, 200000)))
+	e.a.SetShaping([]byte(budgetBundle(100000)))
 	check := func(name string, cs *clientSession, want uint64) {
 		t.Helper()
 		s := e.waitOnline()
@@ -312,19 +329,19 @@ func TestShapingBudgetOnRealCarriers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	check("ws", e.dial(NewDialer(DialConfig{Candidates: cands, VKey: "key-1", Timeout: 3 * time.Second})), 200000)
+	check("ws", e.dial(NewDialer(DialConfig{Candidates: cands, VKey: "key-1", Timeout: 3 * time.Second})), 100000)
 }
 
 func TestShapingReplaceAndClear(t *testing.T) {
 	e := start(t, "tcp", shapedRecord(1, "key-1", true))
-	first := budgetBundle(100000, 200000)
+	first := budgetBundle(100000)
 	e.a.SetShaping([]byte(first))
 	d, _ := loggedDialer(e, "key-1", false)
 	cs := e.dial(d)
 	s := e.waitOnline()
 	waitFor(t, "first CONFIG", func() bool { return cs.appliedSeq() >= 1 })
 
-	next := budgetBundle(50000, 60000)
+	next := budgetBundle(50000)
 	e.a.SetShaping([]byte(next))
 	waitFor(t, "replacement", func() bool {
 		p := clientPlan(cs)
@@ -350,10 +367,10 @@ func TestShapingReplaceAndClear(t *testing.T) {
 	if d.plan() != nil {
 		t.Fatal("the kept bundle was not cleared")
 	}
-	spent := [2]uint64{cs.zc.ShapingMeters().WireSpent, s.zc.ShapingMeters().WireSpent}
+	spent := [2]uint64{cs.zc.ShapingMeters().ConsumedBytes, s.zc.ShapingMeters().ConsumedBytes}
 	ping(t, cs.zc)
 	ping(t, s.zc)
-	if now := [2]uint64{cs.zc.ShapingMeters().WireSpent, s.zc.ShapingMeters().WireSpent}; now != spent {
+	if now := [2]uint64{cs.zc.ShapingMeters().ConsumedBytes, s.zc.ShapingMeters().ConsumedBytes}; now != spent {
 		t.Fatalf("still shaped after clearing: %v -> %v", spent, now)
 	}
 

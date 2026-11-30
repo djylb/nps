@@ -369,6 +369,22 @@ func (s *Bridge) joinNode(id int, uuid string, node *Node, addConn func(*Node)) 
 	}
 }
 
+// AddLocalClient registers the in-process client id (the local proxy) of
+// the given version unless one is registered. Of two racing callers one
+// stores its client and the other closes its own.
+func (s *Bridge) AddLocalClient(id int, version string) bool {
+	client := NewClient(id, NewLocalNode("127.0.0.1", version), Primary)
+	stored := false // the Client map owns client once it is stored
+	defer func() {
+		if !stored {
+			_ = client.Close()
+		}
+	}()
+	_, loaded := s.Client.LoadOrStore(id, client)
+	stored = !loaded
+	return stored
+}
+
 func (s *Bridge) storeClient(id int, client *Client) {
 	s.presenceMu.Lock()
 	defer s.presenceMu.Unlock()

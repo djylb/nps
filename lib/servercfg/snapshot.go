@@ -13,53 +13,55 @@ import (
 )
 
 type Snapshot struct {
+	// reads holds, for each config key, what the reads of the key gave
+	// while the snapshot was built, in order; a reload compares them.
+	reads map[string][]string
+	// Legacy holds a warning for each key of an earlier version the config
+	// sets (legacyKeys).
+	Legacy   []string
 	App      AppConfig
 	Log      LogConfig
 	Web      WebConfig
 	Auth     AuthConfig
 	Feature  FeatureConfig
 	Security SecurityConfig
-	Runtime  RuntimeConfig
 	Webhook  WebhookConfig
 	Network  NetworkConfig
 	Bridge   BridgeConfig
 	Proxy    ProxyConfig
 	P2P      P2PConfig
-
-	// reads holds, for each config key, what the reads of the key gave
-	// while the snapshot was built, in order; a reload compares them.
-	reads map[string][]string
-	// Legacy holds a warning for each key of an earlier version the config
-	// sets (legacyKeys).
-	Legacy []string
+	Runtime  RuntimeConfig
 }
 
 type AppConfig struct {
-	Name        string
-	Timezone    string
-	DNSServer   string
-	PprofIP     string
-	PprofPort   string
-	NTPServer   string
-	NTPInterval int
+	Name      string
+	Timezone  string
+	DNSServer string
+	PprofIP   string
+	PprofPort string
+	NTPServer string
 	// GeoIPPath and GeoSitePath are the geodata files of the access lists,
 	// relative to the run path unless absolute.
 	GeoIPPath   string
 	GeoSitePath string
+	// IPRegisterIP and IPRegisterPort, when the port is set, serve the
+	// registration page on a listener of its own.
+	IPRegisterIP string
+	// IPRegisterCertFile and IPRegisterKeyFile, when both are set, serve
+	// the listener of the registration page over TLS.
+	IPRegisterCertFile string
+	IPRegisterKeyFile  string
+	// UpdateMirrors are the extra download mirrors of updates, tried after
+	// the default sources.
+	UpdateMirrors []string
+	NTPInterval   int
 	// AclMaxRules limits the rules of each access list users may write;
 	// 0 means no limit.
 	AclMaxRules int
 	// IPRegisterMaxHours bounds registrations made on the registration page
 	// with the public key, and with the key of a client that sets no limit.
 	IPRegisterMaxHours int
-	// IPRegisterIP and IPRegisterPort, when the port is set, serve the
-	// registration page on a listener of its own.
-	IPRegisterIP   string
-	IPRegisterPort int
-	// IPRegisterCertFile and IPRegisterKeyFile, when both are set, serve
-	// the listener of the registration page over TLS.
-	IPRegisterCertFile string
-	IPRegisterKeyFile  string
+	IPRegisterPort     int
 }
 
 type LogConfig struct {
@@ -412,6 +414,7 @@ func buildSnapshot(values map[string]any) *Snapshot {
 		PprofPort:          r.stringDefault("0", "pprof_port"),
 		NTPServer:          r.stringValue("ntp_server"),
 		NTPInterval:        r.intDefault(5, "ntp_interval"),
+		UpdateMirrors:      splitAndTrimCSV(r.stringValue("update_mirrors")),
 		GeoIPPath:          r.stringDefault("conf/geoip.dat", "geoip_path"),
 		GeoSitePath:        r.stringDefault("conf/geosite.dat", "geosite_path"),
 		AclMaxRules:        r.intDefault(1000, "acl_max_rules"),

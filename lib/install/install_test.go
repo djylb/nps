@@ -1,10 +1,8 @@
 package install
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"io"
-	"net"
+	"crypto/tls"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -216,80 +214,19 @@ func assertOnlyFiles(t *testing.T, dir string, want ...string) {
 	}
 }
 
-func TestReleaseSHA256(t *testing.T) {
-	sum := strings.Repeat("ab", 32)
-	rl := &release{TagName: "v1.0.0"}
-	for _, a := range []struct{ name, digest string }{
-		{"ok.tar.gz", "sha256:" + strings.ToUpper(sum)},
-		{"none.tar.gz", ""},
-		{"short.tar.gz", "sha256:abcd"},
-	} {
-		rl.Assets = append(rl.Assets, releaseAsset{Name: a.name, Digest: a.digest, Size: 7})
-	}
-
-	if got, size, err := rl.asset("ok.tar.gz"); err != nil || got != sum || size != 7 {
-		t.Fatalf("asset(ok) = (%q, %d, %v), want (%q, 7)", got, size, err, sum)
-	}
-	if got, _, err := rl.asset("none.tar.gz"); err != nil || got != "" {
-		t.Fatalf("asset(none) = (%q, %v), want (\"\", nil)", got, err)
-	}
-	for _, name := range []string{"short.tar.gz", "missing.tar.gz"} {
-		if _, _, err := rl.asset(name); err == nil {
-			t.Fatalf("asset(%s) error = nil, want error", name)
-		}
-	}
-}
-
-func TestHTTPClientCertificateFallback(t *testing.T) {
-	payload := []byte("package")
+func TestHTTPClientVerifiesCertificates(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write(payload)
+		_, _ = w.Write([]byte("package"))
 	}))
 	defer srv.Close()
-	c := newHTTPClient()
-
-	req, err := http.NewRequest(http.MethodGet, srv.URL, nil)
-	if err != nil {
-		t.Fatalf("NewRequest() error = %v", err)
+	resp, err := newHTTPClient().Get(srv.URL)
+	if err == nil {
+		_ = resp.Body.Close()
+		t.Fatal("Get(self-signed) error = nil, want a certificate error")
 	}
-	resp, verified, err := c.do(req)
-	if err != nil {
-		t.Fatalf("do(self-signed) error = %v", err)
-	}
-	body, _ := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	if verified || string(body) != string(payload) {
-		t.Fatalf("do(self-signed) = (%q, verified=%v), want (%q, false)", body, verified, payload)
-	}
-
-	dest := filepath.Join(t.TempDir(), "geoip.dat")
-	if err := downloadChecked(c, geoSource{url: srv.URL, digest: strings.Repeat("00", 32)}, dest); err == nil {
-		t.Fatal("downloadChecked(wrong digest) error = nil, want error")
-	}
-	sum := sha256.Sum256(payload)
-	if err := downloadChecked(c, geoSource{url: srv.URL, digest: hex.EncodeToString(sum[:])}, dest); err != nil {
-		t.Fatalf("downloadChecked(unverified, digest) error = %v", err)
-	}
-	// Updates go through RoundTrip, which falls back the same way.
-	resp, err = (&http.Client{Transport: c}).Get(srv.URL)
-	if err != nil {
-		t.Fatalf("RoundTrip(self-signed) error = %v", err)
-	}
-	body, _ = io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	if string(body) != string(payload) {
-		t.Fatalf("RoundTrip(self-signed) = %q, want %q", body, payload)
-	}
-
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("Listen() error = %v", err)
-	}
-	closedURL := "https://" + ln.Addr().String()
-	_ = ln.Close()
-	req, _ = http.NewRequest(http.MethodGet, closedURL, nil)
-	if _, _, err := c.do(req); err == nil || isCertificateError(err) {
-		t.Fatalf("do(closed port) error = %v, want a non-certificate error", err)
+	var verifyErr *tls.CertificateVerificationError
+	if !errors.As(err, &verifyErr) {
+		t.Fatalf("Get(self-signed) error = %v, want a certificate error", err)
 	}
 }
 

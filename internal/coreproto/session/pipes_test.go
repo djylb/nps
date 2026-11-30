@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"io"
 	"net"
 	"sync"
@@ -38,6 +39,18 @@ func (e *env) multi(vkey, server string) *Dialer {
 func waitUntil(t *testing.T, what string, ok func() bool) {
 	t.Helper()
 	dl := time.Now().Add(10 * time.Second)
+	for !ok() {
+		if time.Now().After(dl) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// waitLong is waitUntil for up to d.
+func waitLong(t *testing.T, what string, d time.Duration, ok func() bool) {
+	t.Helper()
+	dl := time.Now().Add(d)
 	for !ok() {
 		if time.Now().After(dl) {
 			t.Fatalf("timed out waiting for %s", what)
@@ -181,10 +194,10 @@ func TestClientMaxPipes(t *testing.T) {
 		other := NewDialer(DialConfig{Candidates: e.cands(e.addr), VKey: "key", Agent: "t", Timeout: 1500 * time.Millisecond, Key: newKey(t)})
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
-		if s, err := other.Dial(ctx); err == nil {
-			_ = s.Close()
-			<-s.Done()
-			t.Fatal("second instance admitted over the limit")
+		err := dialRefused(t, other, ctx)
+		var ae *zmux.ApplicationError
+		if !errors.As(err, &ae) || uint64(ae.ErrorCode) != wire.CodeQuotaExhausted || !errors.Is(err, coreapi.ErrRefused) {
+			t.Fatalf("refusal %v", err)
 		}
 		f := <-e.failed
 		if f.Reason != "pipes" {
@@ -481,4 +494,18 @@ func TestLaunchLinkBuildsMultiPipes(t *testing.T) {
 	if standby != 1 {
 		t.Fatalf("%d standby pipes, want 1", standby)
 	}
+}
+
+// joinOne joins a pipe over m by hand, beside the controller, in the mode
+// §3.2 gives it.
+func (s *clientSession) joinOne(ctx context.Context, m connprofile.Candidate, o zmux.PipeOptions) (*zmux.Pipe, error) {
+	ca, err := s.d.dialCarrier(ctx, m)
+	if err != nil {
+		return nil, err
+	}
+	s.d.mu.Lock()
+	pl := choose(s.d.record, ca.secure, false)
+	s.d.mu.Unlock()
+	o.RecordMode = zmux.Set(pl.mode)
+	return s.zc.AddPipe(ctx, ca.pipe, o)
 }

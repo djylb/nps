@@ -18,7 +18,7 @@ func watchReopen() {
 	signal.Notify(s, syscall.SIGHUP)
 	go func() {
 		for range s {
-			slogx.Default.Reopen()
+			_ = slogx.Default.Reopen()
 		}
 	}()
 }

@@ -27,8 +27,9 @@ func InitIPRegister(db *file.DbUtils, identity *crypt.Identity, runtime webservi
 	// are not trusted from any peer.
 	_ = engine.SetTrustedProxies(nil)
 	engine.Use(gin.RecoveryWithWriter(slogx.StdLogger(slogx.Module("web"), slog.LevelError).Writer()))
+	engine.Use(versionHeaderMiddleware())
 	engine.Use(globalFirewallMiddleware(state))
-	engine.Static("/static", filepath.Join(runenv.GetRunPath(), "web", "static"))
+	engine.Group("", staticCacheMiddleware()).Static("/static", filepath.Join(runenv.GetRunPath(), "web", "static"))
 	engine.GET("/", handle(state.App.StandaloneIPRegisterPage))
 	engine.GET("/ip/register", handle(state.App.StandaloneIPRegisterPage))
 	engine.POST("/ip/register", handle(state.App.IPRegister))

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/djylb/netx"
+	"github.com/djylb/netx/deadline"
 	"github.com/djylb/netx/socks5"
 	"github.com/djylb/nps/internal/coreproto/wire"
 	"github.com/zmuxio/zmux-go"
@@ -44,7 +45,7 @@ const udpSocksHeadMax = 3 + 1 + 1 + 255 + 2
 // datagrams having a goroutine of their own, zmux offering no wait for both
 // at once.
 type udpConn struct {
-	rdl    deadline
+	rdl    deadline.Deadline
 	ctx    context.Context
 	err    error         // why the stream ended; under errMu
 	notify func()        // sends to wake, for NotifyReadable
@@ -77,7 +78,7 @@ func newUDPConn(lc *linkConn, addressed bool, zc *zmux.Conn) *udpConn {
 	ctx, cancel := context.WithCancel(zc.Context())
 	st := zc.ConnectionState()
 	c := &udpConn{lc: lc, addressed: addressed, zc: zc, datagrams: st.SupportsDatagrams.Local && st.SupportsDatagrams.Remote,
-		wake: make(chan struct{}, 1), ctx: ctx, cancel: cancel, rdl: makeDeadline()}
+		wake: make(chan struct{}, 1), ctx: ctx, cancel: cancel}
 	c.notify = func() {
 		select {
 		case c.wake <- struct{}{}:
@@ -335,7 +336,7 @@ func (c *udpConn) Read(p []byte) (int, error) {
 			}
 		case <-c.wake:
 			c.noted = false
-		case <-c.rdl.wait():
+		case <-c.rdl.Done():
 			return 0, os.ErrDeadlineExceeded
 		case <-c.ctx.Done():
 			if n, ok := c.poll(p); ok {
@@ -432,7 +433,7 @@ func (c *udpConn) RemoteAddr() net.Addr { return c.lc.RemoteAddr() }
 // for two sources and the stream's when it reads the stream alone, and the
 // write deadline of the stream.
 func (c *udpConn) SetDeadline(t time.Time) error {
-	c.rdl.set(t)
+	c.rdl.Set(t)
 	if c.dgrams == nil {
 		return c.lc.SetDeadline(t)
 	}
@@ -440,57 +441,10 @@ func (c *udpConn) SetDeadline(t time.Time) error {
 }
 
 func (c *udpConn) SetReadDeadline(t time.Time) error {
-	c.rdl.set(t)
+	c.rdl.Set(t)
 	if c.dgrams == nil {
 		return c.lc.SetReadDeadline(t)
 	}
 	return nil
 }
 func (c *udpConn) SetWriteDeadline(t time.Time) error { return c.lc.SetWriteDeadline(t) }
-
-// deadline is a read deadline as a channel, as net.Pipe keeps it.
-type deadline struct {
-	mu     sync.Mutex
-	timer  *time.Timer
-	cancel chan struct{}
-}
-
-func makeDeadline() deadline { return deadline{cancel: make(chan struct{})} }
-
-func (d *deadline) set(t time.Time) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.timer != nil && !d.timer.Stop() {
-		<-d.cancel // the timer's function has run
-	}
-	d.timer = nil
-	closed := false
-	select {
-	case <-d.cancel:
-		closed = true
-	default:
-	}
-	if t.IsZero() {
-		if closed {
-			d.cancel = make(chan struct{})
-		}
-		return
-	}
-	if dur := time.Until(t); dur > 0 {
-		if closed {
-			d.cancel = make(chan struct{})
-		}
-		ch := d.cancel
-		d.timer = time.AfterFunc(dur, func() { close(ch) })
-		return
-	}
-	if !closed {
-		close(d.cancel)
-	}
-}
-
-func (d *deadline) wait() <-chan struct{} {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.cancel
-}

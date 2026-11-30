@@ -25,7 +25,11 @@ func TestLanguagesCoverTags(t *testing.T) {
 	}
 	// Tags spelled out in full; those built from template or script values
 	// are not checked.
-	tag := regexp.MustCompile(`langtag=(?:"([a-zA-Z0-9_-]+)"|'([a-zA-Z0-9_-]+)')`)
+	tag := regexp.MustCompile(`lang(?:tag|title)=(?:"([a-zA-Z0-9_-]+)"|'([a-zA-Z0-9_-]+)')`)
+	// Keys the scripts spell out as string literals: the lookups of
+	// languages.content, and the word- and info- literals that scripts pass on as a langtag.
+	lookup := regexp.MustCompile(`languages(?:\.content|\['content'\])\s*(?:&&\s*languages\.content)?\[\s*['"]([a-zA-Z0-9_-]+)['"]\s*\]`)
+	literal := regexp.MustCompile(`['"]((?:word|info)-[a-z0-9_-]+)['"]`)
 	for _, dir := range []string{filepath.Join("..", "views"), filepath.Join("..", "static", "js")} {
 		err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".html") && !strings.HasSuffix(path, ".js") {
@@ -39,6 +43,16 @@ func TestLanguagesCoverTags(t *testing.T) {
 				name := m[1] + m[2]
 				if !ids[strings.ToLower(name)] {
 					t.Errorf("%s uses langtag %q, which languages.xml lacks", path, name)
+				}
+			}
+			if !strings.HasSuffix(path, ".js") || strings.HasSuffix(path, ".min.js") {
+				return nil
+			}
+			for _, re := range []*regexp.Regexp{lookup, literal} {
+				for _, m := range re.FindAllStringSubmatch(string(src), -1) {
+					if !ids[strings.ToLower(m[1])] {
+						t.Errorf("%s uses the language key %q, which languages.xml lacks", path, m[1])
+					}
 				}
 			}
 			return nil

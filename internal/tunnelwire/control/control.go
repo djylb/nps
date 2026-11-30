@@ -197,6 +197,8 @@ type Host struct {
 	UserAuth         *MultiAccount
 	MultiAccount     *MultiAccount
 	SourceLists
+	// Priority orders regex locations; released clients never send it.
+	Priority int32 `json:",omitempty"`
 }
 
 // ErrEmptyInfo is a message holding JSON null.
@@ -253,9 +255,6 @@ func ReadStatus(r io.Reader) (ok bool, err error) {
 func FileKey(key, mode, serverIP string, port int, localPath, stripPre string, readOnly bool, accounts string) string {
 	return tunnelwire.NameUUID(key, mode, serverIP, strconv.Itoa(port), localPath, stripPre, strconv.FormatBool(readOnly), accounts)
 }
-
-// P2PTransportMode is the upper-layer transport both sides of a P2P session offer.
-const P2PTransportMode = "quic"
 
 // maxP2PMessage bounds a P2P message on the wire.
 const maxP2PMessage = 4 << 10

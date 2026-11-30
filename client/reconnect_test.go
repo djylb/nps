@@ -13,7 +13,7 @@ import (
 
 func fixedReconnect() (*Reconnect, *timeshim.Fake) {
 	c := timeshim.NewFake(time.Unix(1000, 0))
-	return &Reconnect{clock: c, jitter: func() float64 { return 0.5 }}, c
+	return &Reconnect{clock: c, rnd: fracRand(0.5)}, c
 }
 
 func TestReconnectBackoff(t *testing.T) {
@@ -63,7 +63,7 @@ func TestReconnectBackoff(t *testing.T) {
 
 func TestReconnectJitter(t *testing.T) {
 	r, _ := fixedReconnect()
-	r.jitter = func() float64 { return 0 }
+	r.rnd = fracRand(0)
 	if d := r.Delay(); d != 800*time.Millisecond {
 		t.Fatalf("delay %v, want 800ms", d)
 	}
@@ -82,7 +82,7 @@ func TestReconnectWaitEndsWithContext(t *testing.T) {
 func TestReconnectDrainFullJitter(t *testing.T) {
 	for _, j := range []float64{0, 0.25, 0.999999} {
 		r, c := fixedReconnect()
-		r.jitter = func() float64 { return j }
+		r.rnd = fracRand(j)
 		r.up()
 		c.Advance(reconnectStable)
 		r.ended(coreapi.ErrDrained)
@@ -90,5 +90,84 @@ func TestReconnectDrainFullJitter(t *testing.T) {
 		if d < 0 || d >= reconnectDrainWindow || d != time.Duration(j*float64(reconnectDrainWindow)) {
 			t.Fatalf("jitter %v: delay %v, want %v in [0, %v)", j, d, time.Duration(j*float64(reconnectDrainWindow)), reconnectDrainWindow)
 		}
+	}
+}
+
+// fracRand draws the fraction it is of every range.
+type fracRand float64
+
+func (f fracRand) Int64N(n int64) int64 { return int64(float64(f) * float64(n)) }
+
+// refusedDialer dials sessions that end at once with err, as a server that
+// refuses the client after the handshake does.
+type refusedDialer struct {
+	err   error
+	dials chan struct{}
+}
+
+type endedSession struct{ err error }
+
+func (s endedSession) Carrier() string { return "tcp" }
+func (s endedSession) Done() <-chan struct{} {
+	c := make(chan struct{})
+	close(c)
+	return c
+}
+func (s endedSession) Err() error   { return s.err }
+func (s endedSession) Close() error { return nil }
+
+func (d *refusedDialer) Dial(context.Context) (coreapi.ClientSession, error) {
+	d.dials <- struct{}{}
+	return endedSession{d.err}, nil
+}
+func (d *refusedDialer) Server() string { return "test" }
+
+// A session the server refuses right after the dial is a failed connect: the
+// next dial waits the backoff of the failures in a row, and does not follow
+// at once.
+func TestRunCoreRefusedSessionBacksOff(t *testing.T) {
+	for name, cause := range map[string]error{
+		"auth":    fmt.Errorf("%w: x", coreapi.ErrAuthClosed),
+		"refused": fmt.Errorf("%w: x", coreapi.ErrRefused),
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, c := fixedReconnect()
+			d := &refusedDialer{err: cause, dials: make(chan struct{}, 16)}
+			ctx, cancel := context.WithCancel(WithReconnect(context.Background(), r))
+			done := make(chan error, 1)
+			go func() { done <- runCore(ctx, d, true, nil, nil) }()
+			defer func() {
+				cancel()
+				if err := <-done; err != nil {
+					t.Error(err)
+				}
+			}()
+			next := func() {
+				t.Helper()
+				select {
+				case <-d.dials:
+				case <-time.After(3 * time.Second):
+					t.Fatal("no dial")
+				}
+			}
+			next()
+			select {
+			case <-d.dials:
+				t.Fatal("redialed at once after a refused session")
+			case <-time.After(200 * time.Millisecond):
+			}
+			// Each failure doubles the wait: 1s, 2s, 4s.
+			for _, w := range []time.Duration{time.Second, 2 * time.Second, 4 * time.Second} {
+				waitCore(t, "waiting", func() bool { return c.Pending() > 0 })
+				c.Advance(w - time.Millisecond)
+				select {
+				case <-d.dials:
+					t.Fatalf("redialed before %v", w)
+				case <-time.After(100 * time.Millisecond):
+				}
+				c.Advance(time.Millisecond)
+				next()
+			}
+		})
 	}
 }

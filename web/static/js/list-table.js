@@ -11,6 +11,14 @@
     'use strict';
 
     var STORAGE_PREFIX = 'nps.list.columns.';
+    // the page sizes every list offers; 'all' shows every row
+    var PAGE_LIST = [5, 10, 20, 50, 100, 'all'];
+    // DEFAULT_PAGE_SIZE fits a usual setup on one page while keeping the rows
+    // a page draws and live-refreshes small enough for a slow browser.
+    var DEFAULT_PAGE_SIZE = 50;
+    // what every list keeps across visits: the layout, never a search or a
+    // page left over from another list or client
+    var KEPT = ['bs.table.sortOrder', 'bs.table.sortName', 'bs.table.sortPriority', 'bs.table.pageList'];
     // windows narrower than this show the rows as cards
     var CARD_MAX_WIDTH = 768;
 
@@ -96,10 +104,21 @@
             });
             writeSaved(key, map);
         });
+        // one place for the page sizes and what is kept; cookieIdTable names
+        // the storage keys and stays with the page, since users have it saved
+        if (options.pagination !== false && options.pageList === undefined) options.pageList = PAGE_LIST;
+        if (options.pageSize === undefined) options.pageSize = DEFAULT_PAGE_SIZE;
+        if (options.cookie === undefined) options.cookie = true;
+        if (!options.cookieIdTable) options.cookieIdTable = key;
+        if (!options.cookieStorage) options.cookieStorage = 'localStorage';
+        if (!options.cookiesEnabled) options.cookiesEnabled = KEPT;
         options.cardView = narrowScreen();
         // a header click goes ascending, descending, then back to the default order
         if (options.sortReset === undefined) options.sortReset = true;
         table.bootstrapTable(options);
+        // actions on the list reload its rows, keeping search, page, sort and open details
+        window.npsRefresh = function () { npsRefreshTable(table); };
+        if (opts.rowMenu) wireRowMenu(table, opts.rowMenu);
         new Enhancer(table);
         cardControls(table);
         followScreen(table);
@@ -121,7 +140,7 @@
             if (typeof column.detail === 'function' && !column.detail(row, index)) return;
             var value = fieldValue(row, field);
             var text = typeof column.formatter === 'function' ? column.formatter.call(column, value, row, index, field) : escapeHtml(value == null ? '' : value);
-            html += '<span class="detail-column" data-detail-column="' + escapeHtml(field) + '"><b>' + column.title + '</b>: <span class="detail-column-value">' + text + '</span></span>&emsp;';
+            html += '<div class="nps-kv" data-detail-column="' + escapeHtml(field) + '"><dt>' + column.title + '</dt><dd class="detail-column-value">' + text + '</dd></div>';
         });
         return html;
     }
@@ -457,5 +476,210 @@
         if (el.scrollLeft !== this.bar[0].scrollLeft) el.scrollLeft = this.bar[0].scrollLeft;
     };
 
-    window.npsList = {init: init, detailColumns: detailColumns};
+    /* ---------- shared row controls: switch, ⋯ menu, pager ---------- */
+
+    function attrs(map) {
+        return Object.keys(map || {}).map(function (k) { return ' ' + k + '="' + escapeHtml(String(map[k])) + '"'; }).join('');
+    }
+
+    // switchHtml is the on/off control of a row: a button with role switch
+    // whose data attributes the page's click handler reads.
+    // npsRefreshTable reloads the rows of the current page and opens again
+    // the details that were open, found by entry id since a sort by a
+    // changing value (traffic, speed) may move them.
+    function npsRefreshTable(table) {
+        var data = table.bootstrapTable('getData'), open = {};
+        table.find('> tbody > tr.detail-view').each(function () {
+            var row = data[Number($(this).prev().attr('data-index'))];
+            if (row) open[row.Id] = true;
+        });
+        table.one('load-success.bs.table', function () {
+            table.bootstrapTable('getData').forEach(function (row, index) {
+                if (open[row.Id]) table.bootstrapTable('expandRow', index);
+            });
+        });
+        table.bootstrapTable('refresh', {silent: true});
+    }
+
+    function switchHtml(on, data) {
+        var word = on ? 'word-enabled' : 'word-paused';
+        return '<button type="button" class="nps-switch" role="switch" aria-checked="' + !!on + '"' + attrs(data)
+            + ' langtitle="' + word + '"><span class="sr-only" langtag="' + word + '"></span></button>';
+    }
+
+    // statusSwitch is a switch that starts or stops through submitform: it
+    // posts startArgs to start, or stopArgs (default startArgs) to stop.
+    function statusSwitch(on, start, stop, startArgs, stopArgs) {
+        return switchHtml(on, {'data-start': start, 'data-stop': stop,
+            'data-start-args': JSON.stringify(startArgs), 'data-stop-args': JSON.stringify(stopArgs || startArgs)});
+    }
+    $(document).on('click', '.nps-switch[data-start]', function () {
+        var on = this.getAttribute('aria-checked') === 'true';
+        // shown at once; a failure reloads the rows and puts it back
+        this.setAttribute('aria-checked', String(!on));
+        submitform(on ? 'stop' : 'start', this.getAttribute(on ? 'data-stop' : 'data-start'),
+            JSON.parse(this.getAttribute(on ? 'data-stop-args' : 'data-start-args')), this);
+    });
+
+    // The ⋯ menu: one open at a time, placed on the body so that no
+    // scrolling table clips it, driven by mouse, touch and keyboard.
+    // menu.open(button, items, onPick) takes items of the form
+    // {icon, label (language key), href | act, danger, blank} or '-' for a rule;
+    // onPick(act) runs after the menu closed.
+    var menu = null;
+    function closeMenu(refocus) {
+        if (!menu) return;
+        var m = menu;
+        menu = null;
+        m.el.remove();
+        m.button.setAttribute('aria-expanded', 'false');
+        if (refocus && document.contains(m.button)) m.button.focus({preventScroll: true});
+    }
+    function openMenu(button, items, onPick) {
+        var again = menu && menu.button === button;
+        closeMenu(again);
+        if (again) return;
+        var html = items.filter(Boolean).map(function (it) {
+            if (it === '-') return '<hr>';
+            var inner = '<i class="fa ' + it.icon + ' fa-fw" aria-hidden="true"></i><span langtag="' + it.label + '"></span>';
+            var cls = it.danger ? ' class="nps-danger"' : '';
+            if (it.href) return '<a role="menuitem"' + cls + ' href="' + escapeHtml(it.href) + '"' + (it.blank ? ' target="_blank" rel="noopener"' : '') + '>' + inner + '</a>';
+            return '<button role="menuitem" type="button"' + cls + ' data-act="' + escapeHtml(it.act) + '">' + inner + '</button>';
+        }).join('').replace(/^(<hr>)+|(<hr>)+$/g, '').replace(/(<hr>)+/g, '<hr>');
+        var el = $('<div class="nps-menu" role="menu"></div>').html(html);
+        $('body').append(el);
+        if ($.fn.setLang && window.languages && window.languages.content) $('body').setLang('.nps-menu');
+        var b = button.getBoundingClientRect(), w = el.outerWidth(), h = el.outerHeight();
+        var top = b.bottom + 4, left = Math.max(8, Math.min(b.right - w, window.innerWidth - w - 8));
+        if (top + h > window.innerHeight - 8 && b.top - h - 4 > 8) top = b.top - h - 4;
+        el.css({top: top + window.scrollY, left: left + window.scrollX});
+        button.setAttribute('aria-expanded', 'true');
+        menu = {el: el, button: button, pick: onPick};
+        el.find('[role="menuitem"]').first().focus();
+    }
+    $(document).on('click', '.nps-menu [data-act]', function () {
+        var m = menu, act = this.getAttribute('data-act');
+        closeMenu(true);
+        if (m && m.pick) m.pick(act);
+    });
+    $(document).on('click', '.nps-menu a[role="menuitem"]', function () { closeMenu(false); });
+    $(document).on('keydown', '.nps-menu', function (e) {
+        var items = $(this).find('[role="menuitem"]').get(), i = items.indexOf(document.activeElement);
+        if (e.key === 'Escape') { e.preventDefault(); closeMenu(true); }
+        else if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length].focus(); }
+        else if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
+        else if (e.key === 'Home') { e.preventDefault(); items[0].focus(); }
+        else if (e.key === 'End') { e.preventDefault(); items[items.length - 1].focus(); }
+        else if (e.key === 'Tab') closeMenu(false);
+    });
+    $(document).on('click', function (e) {
+        if (menu && !$(e.target).closest('.nps-menu').length && e.target !== menu.button && !$.contains(menu.button, e.target)) closeMenu(false);
+    });
+    $(window).on('resize', function () { closeMenu(false); });
+
+    // rowActions is the option cell of a table row: an edit button (when the
+    // row has one) and the ⋯ button whose items the page's rowMenu option
+    // gives; init wires the ⋯ button.
+    function rowActions(row, editHref) {
+        var id = escapeHtml(String(row.Id != null ? row.Id : ''));
+        return '<div class="nps-row-actions">'
+            + (editHref ? '<a class="nps-icon-btn" href="' + escapeHtml(editHref) + '" langtitle="word-edit"><i class="fa fa-edit" aria-hidden="true"></i><span class="sr-only" langtag="word-edit"></span></a>' : '')
+            + '<button type="button" class="nps-icon-btn nps-more" aria-haspopup="menu" aria-expanded="false" data-row="' + id + '" langtitle="word-more"><i class="fa fa-ellipsis-h" aria-hidden="true"></i><span class="sr-only" langtag="word-more"></span></button>'
+            + '</div>';
+    }
+    function wireRowMenu(table, rowMenu) {
+        table.on('click', '.nps-more', function (e) {
+            e.stopPropagation();
+            var row = table.bootstrapTable('getRowByUniqueId', this.getAttribute('data-row'));
+            if (!row) return;
+            var spec = rowMenu(row);
+            openMenu(this, spec.items, spec.pick);
+        });
+    }
+
+    // savedPageSize reads the page size a list keeps under the key
+    // bootstrap-table's cookie extension uses, so a card list and a table
+    // list share one setting format: a number or 'all'.
+    function savedPageSize(id, fallback) {
+        try {
+            var v = window.localStorage.getItem(id + '.bs.table.pageList');
+            if (v === 'all') return 'all';
+            if (PAGE_LIST.indexOf(Number(v)) >= 0) return Number(v);
+        } catch (e) { /* storage unavailable */ }
+        return fallback;
+    }
+    function savePageSize(id, size) {
+        try { window.localStorage.setItem(id + '.bs.table.pageList', String(size)); } catch (e) { /* the default applies next time */ }
+    }
+
+    // pager gives a list drawn by the page itself (the domain cards) the
+    // pagination bar of the tables: the same page sizes, words and markup.
+    // pager(id, el, onChange) returns {size(), slice(list, page), draw(page, total)};
+    // onChange(page) is called when the user picks a page or a size.
+    function pager(id, el, onChange) {
+        var size = savedPageSize(id, DEFAULT_PAGE_SIZE);
+        el = $(el);
+        function locale() {
+            var all = $.fn.bootstrapTable.locales, cur = window.languages && languages.current;
+            return all[cur] || all['en-US'] || $.fn.bootstrapTable.defaults;
+        }
+        function perPage() { return size === 'all' ? Infinity : size; }
+        function pages(total) { return size === 'all' ? 1 : Math.max(1, Math.ceil(total / size)); }
+        var last = null;
+        function draw(page, total) {
+            last = [page, total];
+            var L = locale(), n = pages(total);
+            if (!total) { el.attr('hidden', true).empty(); return; }
+            var from = size === 'all' ? 1 : (page - 1) * size + 1, to = Math.min(total, page * perPage());
+            var sizes = PAGE_LIST.map(function (s) {
+                var text = s === 'all' ? L.formatAllRows() : s;
+                return '<a class="dropdown-item' + (s === size ? ' active' : '') + '" href="#" data-size="' + s + '">' + text + '</a>';
+            }).join('');
+            var shown = '<span class="page-size">' + (size === 'all' ? L.formatAllRows() : size) + '</span>';
+            var info = '<div class="float-left pagination-detail"><span class="pagination-info">' + L.formatShowingRows(from, to, total) + '</span>'
+                + '<div class="page-list">' + L.formatRecordsPerPage('<div class="btn-group dropdown dropup"><button class="btn btn-secondary dropdown-toggle" type="button" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">'
+                + shown + ' <span class="caret"></span></button><div class="dropdown-menu">' + sizes + '</div></div>') + '</div></div>';
+            var nav = '';
+            if (n > 1) {
+                var items = [], lo = Math.max(1, page - 2), hi = Math.min(n, page + 2);
+                function item(p, label, cls, aria) {
+                    return '<li class="page-item' + (cls ? ' ' + cls : '') + '"><a class="page-link" href="#" data-page="' + p + '"' + (aria ? ' aria-label="' + aria + '"' : '') + '>' + label + '</a></li>';
+                }
+                items.push(item(Math.max(1, page - 1), '‹', page <= 1 ? 'disabled' : '', L.formatSRPaginationPreText && L.formatSRPaginationPreText()));
+                if (lo > 1) items.push(item(1, 1, ''), lo > 2 ? '<li class="page-item disabled"><span class="page-link">…</span></li>' : '');
+                for (var p = lo; p <= hi; p++) items.push(item(p, p, p === page ? 'active' : ''));
+                if (hi < n) items.push(hi < n - 1 ? '<li class="page-item disabled"><span class="page-link">…</span></li>' : '', item(n, n, ''));
+                items.push(item(Math.min(n, page + 1), '›', page >= n ? 'disabled' : '', L.formatSRPaginationNextText && L.formatSRPaginationNextText()));
+                nav = '<div class="float-right pagination"><ul class="pagination">' + items.join('') + '</ul></div>';
+            }
+            // inside .bootstrap-table so that the tables' own pagination styles apply
+            el.removeAttr('hidden').html('<div class="bootstrap-table"><div class="fixed-table-pagination">' + info + nav + '</div></div>');
+        }
+        el.on('click', '[data-size]', function (e) {
+            e.preventDefault();
+            var v = this.getAttribute('data-size');
+            size = v === 'all' ? 'all' : Number(v);
+            savePageSize(id, size);
+            onChange(1);
+        });
+        el.on('click', '[data-page]', function (e) {
+            e.preventDefault();
+            if ($(this).parent().hasClass('disabled') || $(this).parent().hasClass('active')) return;
+            onChange(Number(this.getAttribute('data-page')) || 1);
+        });
+        return {
+            pages: pages,
+            slice: function (list, page) { return size === 'all' ? list : list.slice((page - 1) * size, page * size); },
+            pageOf: function (index) { return size === 'all' ? 1 : Math.floor(index / size) + 1; },
+            draw: draw,
+            // redraw draws the bar again in the current language
+            redraw: function () { if (last) draw(last[0], last[1]); }
+        };
+    }
+
+    window.npsList = {
+        init: init, refresh: npsRefreshTable, detailColumns: detailColumns, PAGE_LIST: PAGE_LIST,
+        switchHtml: switchHtml, statusSwitch: statusSwitch, rowActions: rowActions, pager: pager,
+        menu: {open: openMenu, close: closeMenu}
+    };
 })(window, jQuery);

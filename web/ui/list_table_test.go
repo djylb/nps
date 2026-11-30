@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// The three bootstrap-table lists share list-table.js for the column choice,
+// The bootstrap-table lists share list-table.js for the column choice,
 // the pinned option column, the floating header and the bottom scroll bar:
 // they must start through it and read hidden columns in their details.
 func TestListsUseSharedTable(t *testing.T) {
@@ -15,10 +15,10 @@ func TestListsUseSharedTable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(layout), `/static/js/list-table.js?v={{.version}}`) {
+	if !strings.Contains(string(layout), `/static/js/list-table.js?v={{asset "js/list-table.js"}}`) {
 		t.Error("layout.html does not load list-table.js with a version")
 	}
-	for _, name := range []string{"client/list.html", "index/list.html", "index/hlist.html"} {
+	for _, name := range []string{"client/list.html", "index/list.html"} {
 		b, err := os.ReadFile(filepath.Join("..", "views", filepath.FromSlash(name)))
 		if err != nil {
 			t.Fatal(err)

@@ -17,9 +17,9 @@ import (
 // the limit in bytes per second. Decoding ignores both: they are runtime
 // state, and the limit comes from the client's configuration.
 type Rate struct {
-	l         byterate.Rate
-	traffic   byterate.Counter
 	group     byterate.Group
+	traffic   byterate.Counter
+	l         byterate.Rate
 	groupOnce sync.Once
 }
 

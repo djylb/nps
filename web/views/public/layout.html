@@ -7,31 +7,32 @@
     <title langtag="title-admin"></title>
     <!-- Mainly scripts -->
     <!-- Latest compiled and minified CSS -->
-    <link href="{{.web_base_url}}/static/css/fontawesome.min.css" rel="stylesheet">
-    <link href="{{.web_base_url}}/static/css/solid.min.css" rel="stylesheet">
-    <link href="{{.web_base_url}}/static/css/bootstrap.min.css" rel="stylesheet">
-    <link href="{{.web_base_url}}/static/css/bootstrap-select.min.css" rel="stylesheet">
-    <link href="{{.web_base_url}}/static/css/bootstrap-table.min.css" rel="stylesheet">
-    <link href="{{.web_base_url}}/static/css/style.css?v={{.version}}" rel="stylesheet">
+    <link href="{{.web_base_url}}/static/css/fontawesome.min.css?v={{asset "css/fontawesome.min.css"}}" rel="stylesheet">
+    <link href="{{.web_base_url}}/static/css/solid.min.css?v={{asset "css/solid.min.css"}}" rel="stylesheet">
+    <link href="{{.web_base_url}}/static/css/bootstrap.min.css?v={{asset "css/bootstrap.min.css"}}" rel="stylesheet">
+    <link href="{{.web_base_url}}/static/css/bootstrap-select.min.css?v={{asset "css/bootstrap-select.min.css"}}" rel="stylesheet">
+    <link href="{{.web_base_url}}/static/css/bootstrap-table.min.css?v={{asset "css/bootstrap-table.min.css"}}" rel="stylesheet">
+    <link href="{{.web_base_url}}/static/css/style.css?v={{asset "css/style.css"}}" rel="stylesheet">
     <!-- Latest compiled and minified JavaScript -->
-    <script src="{{.web_base_url}}/static/js/jquery-3.7.1.min.js"></script>
-    <script src="{{.web_base_url}}/static/js/popper.min.js"></script>
-    <script src="{{.web_base_url}}/static/js/bootstrap.min.js"></script>
-    <script src="{{.web_base_url}}/static/js/bootstrap-select.min.js"></script>
-    <script src="{{.web_base_url}}/static/js/bootstrap-table.min.js"></script>
-    <script src="{{.web_base_url}}/static/js/bootstrap-table-cookie.min.js"></script>
-    <script src="{{.web_base_url}}/static/js/bootstrap-table-locale-all.min.js"></script>
-    <script src="{{.web_base_url}}/static/js/echarts.min.js"></script>
-    <script src="{{.web_base_url}}/static/js/inspinia.js"></script>
+    <script src="{{.web_base_url}}/static/js/jquery-3.7.1.min.js?v={{asset "js/jquery-3.7.1.min.js"}}"></script>
+    <script src="{{.web_base_url}}/static/js/popper.min.js?v={{asset "js/popper.min.js"}}"></script>
+    <script src="{{.web_base_url}}/static/js/bootstrap.min.js?v={{asset "js/bootstrap.min.js"}}"></script>
+    <script src="{{.web_base_url}}/static/js/bootstrap-select.min.js?v={{asset "js/bootstrap-select.min.js"}}"></script>
+    <script src="{{.web_base_url}}/static/js/bootstrap-table.min.js?v={{asset "js/bootstrap-table.min.js"}}"></script>
+    <script src="{{.web_base_url}}/static/js/bootstrap-table-cookie.min.js?v={{asset "js/bootstrap-table-cookie.min.js"}}"></script>
+    <script src="{{.web_base_url}}/static/js/bootstrap-table-locale-all.min.js?v={{asset "js/bootstrap-table-locale-all.min.js"}}"></script>
+    <script src="{{.web_base_url}}/static/js/echarts.min.js?v={{asset "js/echarts.min.js"}}"></script>
+    <script src="{{.web_base_url}}/static/js/inspinia.js?v={{asset "js/inspinia.js"}}"></script>
     <!-- Latest compiled and minified Locales -->
-    <script src="{{.web_base_url}}/static/js/language.js?v={{.version}}" type="text/javascript"></script>
-    <script src="{{.web_base_url}}/static/js/live-refresh.js?v={{.version}}"></script>
-    <script src="{{.web_base_url}}/static/js/list-table.js?v={{.version}}"></script>
-    <script src="{{.web_base_url}}/static/js/back-to-top.js?v={{.version}}"></script>
+    <script src="{{.web_base_url}}/static/js/language.js?v={{asset "js/language.js"}}" type="text/javascript"></script>
+    <script src="{{.web_base_url}}/static/js/live-refresh.js?v={{asset "js/live-refresh.js"}}"></script>
+    <script src="{{.web_base_url}}/static/js/list-table.js?v={{asset "js/list-table.js"}}"></script>
+    <script src="{{.web_base_url}}/static/js/back-to-top.js?v={{asset "js/back-to-top.js"}}"></script>
+    <script src="{{.web_base_url}}/static/js/version-check.js?v={{asset "js/version-check.js"}}"></script>
     {{.head_custom_code}}
 </head>
 
-<body class="pace-done fixed-nav fixed-nav-basic">
+<body class="pace-done fixed-nav fixed-nav-basic nps-preload">
 <div id="wrapper">
     <nav class="navbar-default navbar-static-side" role="navigation">
         <div class="sidebar-collapse">
@@ -169,6 +170,7 @@
     window.nps = {
         "web_base_url": "{{.web_base_url}}",
         "version": "{{.version}}",
+        "lang_v": "{{asset "page/languages.xml"}}",
         "flow_limit_actual": {{if eq true .flow_limit_actual}}true{{else}}false{{end}}
     }
     /*

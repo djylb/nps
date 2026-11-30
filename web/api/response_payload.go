@@ -1,17 +1,21 @@
 package api
 
 type StatusMessageResponse struct {
+	Msg string `json:"msg"`
+	// Warn is a reply key naming a warning the save carries; the entry is
+	// saved all the same.
+	Warn   string `json:"warn,omitempty"`
 	Status int    `json:"status"`
-	Msg    string `json:"msg"`
 }
 
 type StatusMessageIDResponse struct {
-	Status int    `json:"status"`
-	Msg    string `json:"msg"`
-	ID     int    `json:"id"`
+	Msg  string `json:"msg"`
+	Warn string `json:"warn,omitempty"`
 	// Count is the number of entries a port range added, the first one's id
 	// being ID; absent for a single entry.
-	Count int `json:"count,omitempty"`
+	Count  int `json:"count,omitempty"`
+	ID     int `json:"id"`
+	Status int `json:"status"`
 }
 
 type StatusNonceResponse struct {

@@ -79,15 +79,6 @@ func (s *clientSession) checkOpen(o *wire.StreamOpen) uint64 {
 	return wire.CodeOK
 }
 
-func localCompress(alg uint64) bool {
-	for _, a := range compressAlgs {
-		if a == alg {
-			return true
-		}
-	}
-	return false
-}
-
 // failLink refuses a stream with code: a reply head first when one was asked
 // for, then a reset (§4.2).
 func failLink(lc *linkConn, wantReply bool, code uint64) {

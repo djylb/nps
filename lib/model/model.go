@@ -40,33 +40,33 @@ const (
 // limits are kept by a Budget that stops all bytes at FlowLimit MiB and
 // after TimeLimit; FlowConn charges both directions of its connection to it.
 type Flow struct {
-	ExportFlow int64     // outbound traffic
-	InletFlow  int64     // inbound traffic
-	FlowLimit  int64     // traffic limit
-	TimeLimit  time.Time // expire time
+	budget byterate.Budget
+	// owner holds the fields naming the entry of the flow (client, tunnel,
+	// host) for its quota_reached events.
+	owner atomic.Pointer[[]any]
+	// watchers are called after the limits or the traffic were set.
+	watchers  map[*func()]struct{}
+	TimeLimit time.Time // expire time
+	// traffic counts the bytes read from the connections as its reads,
+	// ExportFlow, and those written to them as its writes, InletFlow.
+	traffic    byterate.Counter
+	ExportFlow int64 // outbound traffic
+	InletFlow  int64 // inbound traffic
+	FlowLimit  int64 // traffic limit
 	// DirectIn and DirectOut are the bytes of a point-to-point tunnel that
 	// went over direct paths, as its providers reported them: statistics
 	// only, outside the quota and the rates (Over, the budget and the
 	// counter never see them). Only tunnels record them.
 	DirectIn  int64 `json:",omitempty"`
 	DirectOut int64 `json:",omitempty"`
+	// factor is the FlowLimitFactor that the budget's step is set for.
+	factor int64
+	sync.RWMutex
 	// client marks a client's flow, whose limit FlowLimitFactor scales;
 	// the limits of tunnels and hosts always count the in/out traffic.
 	client bool
 	// started is set once the counter and the budget took over the fields.
 	started bool
-	// factor is the FlowLimitFactor that the budget's step is set for.
-	factor int64
-	// traffic counts the bytes read from the connections as its reads,
-	// ExportFlow, and those written to them as its writes, InletFlow.
-	traffic byterate.Counter
-	budget  byterate.Budget
-	// owner holds the fields naming the entry of the flow (client, tunnel,
-	// host) for its quota_reached events.
-	owner atomic.Pointer[[]any]
-	// watchers are called after the limits or the traffic were set.
-	watchers map[*func()]struct{}
-	sync.RWMutex
 }
 
 // SetOwner names the entry of f in its quota_reached events, as fields such
@@ -369,7 +369,7 @@ type Config struct {
 	// takes effect only with a shaping source configured on the server.
 	Shaping bool `json:",omitempty"`
 	// CompressAlg is the algorithm of Compress for npc on the core
-	// protocol (flate, zstd, snappy); empty is snappy, the old protocol's
+	// protocol (zstd, snappy); empty is snappy, the old protocol's
 	// compression (§7.1).
 	CompressAlg string `json:",omitempty"`
 	// SchedulerDown is how nps schedules sending to this client on the core
@@ -400,6 +400,9 @@ type ClientLink struct {
 	// Records are the distinct record modes of the sessions: "sealed",
 	// "bound" or "trusted".
 	Records []string `json:",omitempty"`
+	// InjectRejects counts the cover requests the shaping of the sessions
+	// refused.
+	InjectRejects uint64 `json:",omitempty"`
 }
 
 // PipeStat is one pipe of a client's sessions for the web pages.
@@ -411,6 +414,23 @@ type PipeStat struct {
 	Received uint64 // bytes the server received on it
 	Rate     uint64 // estimated delivery rate, bytes per second
 	Standby  bool
+	// Health is the state of the server's sending direction (usable,
+	// unavailable, draining, ...), HealthReason why it is not usable.
+	Health       string
+	HealthReason string `json:",omitempty"`
+	// LossPct is the carrier loss of the server's sending, in percent; -1
+	// without a sample.
+	LossPct float64
+	// QDelayMs is the forward queueing delay, 0 without acknowledgement
+	// timing.
+	QDelayMs int64
+	// PeerRx is the rate npc reports receiving, bytes per second; -1 when npc
+	// does not report it.
+	PeerRx int64
+	// Held is who holds the pipe (kept, carrying nothing): "", local, peer
+	// or both.
+	Held    string `json:",omitempty"`
+	IdleSec int64  // seconds since traffic last went either way
 }
 
 // Tunnel and host override of the compression of a client; "" follows the
@@ -418,13 +438,15 @@ type PipeStat struct {
 const (
 	CompressDefault = ""
 	CompressOff     = "off"
-	CompressFlate   = "flate"
 	CompressZstd    = "zstd"
 	CompressSnappy  = "snappy"
 )
 
+// retiredFlate is the name of the removed flate algorithm: a stored setting
+// that still names it is snappy.
+const retiredFlate = "flate"
+
 var (
-	compressOnlyFlate  = []string{CompressFlate}
 	compressOnlyZstd   = []string{CompressZstd}
 	compressOnlySnappy = []string{CompressSnappy}
 )
@@ -433,10 +455,21 @@ var (
 // Compress* constants, "" following the client) and "" otherwise.
 func NormalizeCompress(alg string) string {
 	switch alg = strings.ToLower(strings.TrimSpace(alg)); alg {
-	case CompressOff, CompressFlate, CompressZstd, CompressSnappy:
+	case CompressOff, CompressZstd, CompressSnappy:
 		return alg
+	case retiredFlate:
+		return CompressSnappy
 	}
 	return CompressDefault
+}
+
+// ReplaceRetiredCompress returns the algorithm that replaces the retired
+// flate in a stored setting, and whether alg was flate. Loaders log it once.
+func ReplaceRetiredCompress(alg string) (string, bool) {
+	if strings.EqualFold(strings.TrimSpace(alg), retiredFlate) {
+		return CompressSnappy, true
+	}
+	return alg, false
 }
 
 // NormalizeClientCompress returns alg when it is an algorithm of a client's
@@ -450,11 +483,9 @@ func NormalizeClientCompress(alg string) string {
 
 func compressOf(alg string) []string {
 	switch alg {
-	case CompressFlate:
-		return compressOnlyFlate
 	case CompressZstd:
 		return compressOnlyZstd
-	case CompressSnappy:
+	case CompressSnappy, retiredFlate:
 		return compressOnlySnappy
 	}
 	return nil
@@ -484,8 +515,8 @@ func (c *Config) SchedulerUpName() string {
 // CompressAlg of the client's Config; off leaves no algorithm.
 func ParseClientCompress(compress, alg string) (bool, string) {
 	compress = strings.ToLower(strings.TrimSpace(compress))
-	if NormalizeClientCompress(compress) != "" {
-		return true, compress
+	if a := NormalizeClientCompress(compress); a != "" {
+		return true, a
 	}
 	if on, _ := textutil.ParseBool(compress); !on { // also "off" and ""
 		return false, ""
@@ -1054,43 +1085,54 @@ func healthOrDefault(c *HealthCheck) HealthCheck {
 }
 
 type Host struct {
-	RateLimits
 	// Compress overrides the client's compression (Compress* constants).
 	Compress         string `json:",omitempty"`
-	Id               int
 	Host             string // host
 	HeaderChange     string // request header change
 	RespHeaderChange string // response header change
 	HostChange       string // host change
 	Location         string // url router
-	PathRewrite      string // url rewrite
+	PathTemplate     string // path_rewrite: the template of the path sent on (see compileRewrite)
 	Remark           string // remark
 	Scheme           string // http/https/all
 	RedirectURL      string // 307
-	HttpsJustProxy   bool
-	TlsOffload       bool
-	AutoSSL          bool
 	CertType         string
 	CertHash         string
 	CertFile         string
 	KeyFile          string
-	NoStore          bool
-	IsClose          bool
-	AutoHttps        bool
-	AutoCORS         bool
-	CompatMode       bool
 	Flow             *Flow
-	MaxConn          int // concurrent HTTP requests and HTTPS connections; zero means unlimited
-	NowConn          int32
 	Client           *Client
-	TargetIsHttps    bool
 	Target           *Target
 	Routes           *RouteSet `json:"-"`
 	UserAuth         *MultiAccount
 	MultiAccount     *MultiAccount
-	SourceLists
 	// HealthConfig is as in Tunnel.
 	HealthConfig *HealthCheck `json:",omitempty"`
+	RateLimits
+	SourceLists
+	// SubtreeExclude are the host names and wildcard patterns below a
+	// Subtree entry's own pattern that do not inherit it.
+	SubtreeExclude []string `json:",omitempty"`
+	Id             int
+	HttpsJustProxy bool
+	TlsOffload     bool
+	AutoSSL        bool
+	NoStore        bool
+	IsClose        bool
+	AutoHttps      bool
+	AutoCORS       bool
+	CompatMode     bool
+	// migrated is set by MigrateHost when it converted the stored entry
+	migrated bool
+	MaxConn  int // concurrent HTTP requests and HTTPS connections; zero means unlimited
+	NowConn  int32
+	// Priority orders a regular expression Location among the others of
+	// its host: higher first, then smaller Id. Other kinds keep it 0.
+	Priority      int32 `json:",omitempty"`
+	TargetIsHttps bool
+	// Subtree applies a wildcard entry's route to every more specific host
+	// it covers, as an inherited route of their sites.
+	Subtree bool
 	sync.RWMutex
 }
 
@@ -1103,12 +1145,15 @@ func (s *Host) Clone() *Host {
 		RateLimits:       s.copyConfig(),
 		Compress:         s.Compress,
 		Id:               s.Id,
+		Priority:         s.Priority,
 		Host:             s.Host,
+		Subtree:          s.Subtree,
+		SubtreeExclude:   slices.Clone(s.SubtreeExclude),
 		HeaderChange:     s.HeaderChange,
 		RespHeaderChange: s.RespHeaderChange,
 		HostChange:       s.HostChange,
 		Location:         s.Location,
-		PathRewrite:      s.PathRewrite,
+		PathTemplate:     s.PathTemplate,
 		Remark:           s.Remark,
 		Scheme:           s.Scheme,
 		RedirectURL:      s.RedirectURL,
@@ -1154,7 +1199,8 @@ func (s *Host) Update(h *Host) {
 	s.HeaderChange = h.HeaderChange
 	s.RespHeaderChange = h.RespHeaderChange
 	s.HostChange = h.HostChange
-	s.PathRewrite = h.PathRewrite
+	s.PathTemplate = h.PathTemplate
+	s.Priority = h.Priority
 	s.Remark = h.Remark
 	s.RedirectURL = h.RedirectURL
 	s.HttpsJustProxy = h.HttpsJustProxy
@@ -1201,7 +1247,7 @@ type Target struct {
 	// instead of the first of a session only. TCP and hosts ignore it. Left
 	// out of JSON when false, as entries of released peers have it.
 	ProxyProtocolEach bool `json:",omitempty"`
-	ProxyProtocol     int // 0=off, 1=v1, 2=v2
+	ProxyProtocol     int  // 0=off, 1=v1, 2=v2
 
 	// pool balances the addresses parsed from source, the TargetStr it was
 	// last synchronized with. Both are guarded by mu.

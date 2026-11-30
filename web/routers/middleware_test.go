@@ -5,6 +5,8 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -13,6 +15,7 @@ import (
 	"github.com/djylb/nps/lib/model"
 	"github.com/djylb/nps/lib/runenv"
 	"github.com/djylb/nps/lib/servercfg"
+	"github.com/djylb/nps/lib/version"
 	webapi "github.com/djylb/nps/web/api"
 	webservice "github.com/djylb/nps/web/service"
 	"github.com/gin-gonic/gin"
@@ -273,5 +276,29 @@ func TestEditResourceVirtualClientSelection(t *testing.T) {
 				t.Fatalf("move back to regular client: owner=%d body=%s", owner(), resp.Body.String())
 			}
 		})
+	}
+}
+
+func TestVersionAndStaticCacheHeaders(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.js"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	engine := gin.New()
+	engine.Use(versionHeaderMiddleware())
+	engine.Group("", staticCacheMiddleware()).Static("/static", dir)
+	for target, want := range map[string]string{
+		"/static/a.js?v=abc": "public, max-age=31536000, immutable",
+		"/static/a.js":       "no-cache",
+	} {
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+		if got := rec.Header().Get("Cache-Control"); got != want {
+			t.Errorf("%s: Cache-Control %q, want %q", target, got, want)
+		}
+		if rec.Header().Get(versionHeaderName) != version.VERSION {
+			t.Errorf("%s: version header %q", target, rec.Header().Get(versionHeaderName))
+		}
 	}
 }

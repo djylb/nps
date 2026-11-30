@@ -9,9 +9,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
+	"github.com/djylb/cfgfile"
 	"github.com/djylb/nps/client/launch"
 	"github.com/djylb/nps/lib/connprofile"
 	flag "github.com/spf13/pflag"
@@ -255,17 +255,5 @@ func writeServiceFiles(confDir string, files []serviceFile) error {
 // writePrivate replaces path with data, readable by the owner only also when
 // the file existed with wider permissions.
 func writePrivate(path string, data []byte) error {
-	tmp := path + ".tmp" + strconv.Itoa(os.Getpid())
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmp, 0o600); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
+	return cfgfile.WriteFileWithOptions(path, data, 0o600, cfgfile.WriteOptions{ReplacePermissions: true})
 }

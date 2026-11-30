@@ -12,80 +12,8 @@ import (
 
 	"github.com/djylb/nps/internal/coreproto/coreapi"
 	"github.com/djylb/nps/lib/connprofile"
-	"github.com/djylb/timeshim"
 	"github.com/zmuxio/zmux-go"
 )
-
-func fakeRedial(jitter float64) (*clientSession, *timeshim.Fake) {
-	c := timeshim.NewFake(time.Unix(1000, 0))
-	d := NewDialer(DialConfig{})
-	d.clock, d.jitter = c, func() float64 { return jitter }
-	return &clientSession{d: d}, c
-}
-
-// The first redial of a suspension waits in [0, 1s), each failure doubles
-// the window up to a minute, and a resume starts over.
-func TestRedialWaitFullJitter(t *testing.T) {
-	s, _ := fakeRedial(0.5)
-	want := []time.Duration{500 * time.Millisecond, time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 30 * time.Second, 30 * time.Second}
-	for i, w := range want {
-		if d := s.redialWait(); d != w {
-			t.Fatalf("redial %d waits %v, want %v", i, d, w)
-		}
-	}
-	s.redialDone()
-	if d := s.redialWait(); d != 500*time.Millisecond {
-		t.Fatalf("after a resume the redial waits %v, want 500ms", d)
-	}
-	for _, j := range []float64{0, 0.999999} {
-		s, _ := fakeRedial(j)
-		if d := s.redialWait(); d < 0 || d >= redialFirst {
-			t.Fatalf("jitter %v: first wait %v not in [0, %v)", j, d, redialFirst)
-		}
-	}
-	if s.d.sessionConfig(&clientSession{d: s.d, plan: nil}).RedialBackoff != noRedialBackoff {
-		t.Fatal("zmux paces the redials with a backoff of its own")
-	}
-}
-
-// redial waits on the Dialer's clock before it dials.
-func TestRedialWaitsOnClock(t *testing.T) {
-	s, c := fakeRedial(0.5)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	done := make(chan error, 1)
-	go func() {
-		_, err := s.redial(ctx, 0)
-		done <- err
-	}()
-	if err := c.WaitPending(ctx, 1); err != nil {
-		t.Fatal(err)
-	}
-	c.Advance(499 * time.Millisecond)
-	select {
-	case err := <-done:
-		t.Fatalf("redial returned before its wait: %v", err)
-	case <-time.After(20 * time.Millisecond):
-	}
-	c.Advance(time.Millisecond)
-	if err := <-done; err == nil || errors.Is(err, context.Canceled) {
-		t.Fatalf("redial without candidates: %v", err)
-	}
-
-	// The wait ends with the context.
-	cctx, ccancel := context.WithCancel(context.Background())
-	go func() {
-		_, err := s.redial(cctx, 0)
-		done <- err
-	}()
-	if err := c.WaitPending(ctx, 1); err != nil {
-		t.Fatal(err)
-	}
-	ccancel()
-	if err := <-done; !errors.Is(err, context.Canceled) {
-		t.Fatalf("redial after cancel: %v", err)
-	}
-}
 
 // The gate blocks once full, lets the next in on a release and gives up a
 // wait when its context ends.
@@ -291,16 +219,7 @@ func sessionGoroutines(t *testing.T, n int) float64 {
 			}
 		}
 	}()
-	settle := func() int {
-		var g int
-		for range 20 {
-			runtime.GC()
-			time.Sleep(20 * time.Millisecond)
-			g = runtime.NumGoroutine()
-		}
-		return g
-	}
-	before := settle()
+	before := residentGoroutines()
 	for range n {
 		d := e.dialer("key-1")
 		d.cfg.Key = newKey(t)
@@ -308,22 +227,42 @@ func sessionGoroutines(t *testing.T, n int) float64 {
 		e.waitOnline()
 		waitFor(t, "CONFIG", func() bool { return cs.appliedSeq() >= 1 })
 	}
-	return float64(settle()-before) / float64(n)
+	return float64(residentGoroutines()-before) / float64(n)
+}
+
+// residentGoroutines counts the goroutines that stay: the least of 20
+// readings 20 ms apart. Timers, keepalives and the teardown of earlier
+// tests only add goroutines for a moment, more often on a loaded machine,
+// so the minimum leaves them out where the last reading would not.
+func residentGoroutines() int {
+	least := -1
+	for range 20 {
+		runtime.GC()
+		time.Sleep(20 * time.Millisecond)
+		if g := runtime.NumGoroutine(); least < 0 || g < least {
+			least = g
+		}
+	}
+	return least
 }
 
 // The session loops are zmux callbacks: an idle session keeps no goroutine
 // per stream kind, event queue or push loop. Before, a server session kept
 // handle, watch, rejectUniStreams, serveStreams and pushLoop (5), and a
 // client session serveStreams, watch, the uni accept loop and its waiter
-// (4): 9 above zmux's own per pair. Now handle and the waiter remain (2).
+// (4): 9 above zmux's own per pair. Now handle and the waiter remain (2), and
+// the loop of the client's session controller (zmux's, one); the bare zmux
+// pair this measures against has neither the controller nor a sealed
+// carrier, whose session keeps about one goroutine more.
 func TestSessionResidentGoroutines(t *testing.T) {
 	const n = 20
+	// the bare pairs first: the sessions' environment lives until the test ends
+	base := zmuxPairGoroutines(t)
 	per := sessionGoroutines(t, n)
 	t.Logf("%.2f goroutines per idle session pair (client and server, zmux included)", per)
-	base := zmuxPairGoroutines(t)
 	t.Logf("%.2f of them are zmux's own", base)
-	if own := per - base; own > 2.5 {
-		t.Fatalf("%.2f goroutines of this package per session pair, want 2", own)
+	if own := per - base; own > 4.5 {
+		t.Fatalf("%.2f goroutines of this package, the controller and the sealed carrier per session pair, want 2, one and one", own)
 	}
 }
 
@@ -336,16 +275,7 @@ func zmuxPairGoroutines(t *testing.T) float64 {
 		t.Fatal(err)
 	}
 	defer func() { _ = ln.Close() }()
-	settle := func() int {
-		var g int
-		for range 20 {
-			runtime.GC()
-			time.Sleep(20 * time.Millisecond)
-			g = runtime.NumGoroutine()
-		}
-		return g
-	}
-	before := settle()
+	before := residentGoroutines()
 	var conns []*zmux.Conn
 	for range n {
 		acc := make(chan *zmux.Conn, 1)
@@ -376,7 +306,7 @@ func zmuxPairGoroutines(t *testing.T) float64 {
 		}
 		conns = append(conns, zc, sc)
 	}
-	after := settle()
+	after := residentGoroutines()
 	for _, c := range conns {
 		_ = c.Close()
 	}

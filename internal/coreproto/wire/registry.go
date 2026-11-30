@@ -106,13 +106,14 @@ const (
 
 // Compression algorithms (§7.1).
 const (
-	CompressFlate  uint64 = 1
+	// CompressZstd is zstd. 1 was flate: reserved, never reused while old
+	// peers exist.
 	CompressZstd   uint64 = 2
 	CompressSnappy uint64 = 3
 )
 
 // KnownCompress reports whether v is in the table of algorithms.
-func KnownCompress(v uint64) bool { return v >= CompressFlate && v <= CompressSnappy }
+func KnownCompress(v uint64) bool { return v >= CompressZstd && v <= CompressSnappy }
 
 // Handshake limits (§3.5).
 const (

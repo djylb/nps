@@ -25,9 +25,9 @@ type tlsSeenStore struct {
 	seen chan *tls.ConnectionState
 }
 
-func (s *tlsSeenStore) GetInfoByHost(_ string, r *http.Request) (*model.Host, error) {
+func (s *tlsSeenStore) MatchRequest(_ string, r *http.Request) (model.HostMatch, error) {
 	s.seen <- r.TLS
-	return nil, errors.New("no host")
+	return model.HostMatch{}, errors.New("no host")
 }
 
 func fallbackEnv(t *testing.T, always bool) (*HttpServer, *tlsSeenStore) {

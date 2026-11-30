@@ -10,9 +10,12 @@
 # release/update-rules.json, unchanged otherwise.
 #
 # Artifacts are listed by the absolute URL of their tagged release; mirrors map
-# it to their own location (see updateSources in lib/install/update.go). The
-# releases of PREVIOUS_MANIFEST, the current manifest if any, are kept, so the
-# manifest accumulates the history of every major version.
+# it to their own location (see updateSources in lib/install/update.go). Of
+# the releases of PREVIOUS_MANIFEST, the current manifest if any, the newest of
+# each major version is kept, so that users of an older major, which the
+# baseline keeps from crossing to a new one, still get its last release; so is
+# every release whose version the rules name (a stepping stone, a rollback
+# target). Older releases are dropped: updates only ever choose the newest.
 #
 # release/update-rules.json is the one source of the upgrade rules. The serial
 # is the signing time, so it grows across releases without looking at the last
@@ -69,8 +72,16 @@ fi
 cp "$rules" "$manifest"
 if [ -n "${PREVIOUS_MANIFEST:-}" ]; then
   "$tool" verify -pub "$pub" -in "$PREVIOUS_MANIFEST" -out "$work/previous.json"
-  jq --slurpfile p "$work/previous.json" --arg v "$version" \
-    '.releases = [$p[0].releases[] | select(.version != $v)]' "$rules" > "$manifest"
+  jq --slurpfile p "$work/previous.json" --arg v "$version" '
+    def num: split("-")[0] | split(".") | map(tonumber);
+    (. | tostring) as $named
+    | ([$p[0].releases[].version, $v] | map(num)) as $all
+    | .releases = [$p[0].releases[] | select(.version != $v)
+        | .version as $ver | ($ver | num) as $n
+        | select(
+            ($named | test("(^|[^0-9.])" + ($ver | gsub("\\."; "\\.")) + "([^0-9.]|$)"))
+            or ($n == ([$all[] | select(.[0] == $n[0])] | max))
+          )]' "$rules" > "$manifest"
 fi
 
 shopt -s nullglob

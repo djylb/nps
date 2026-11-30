@@ -9,9 +9,9 @@ import (
 // Directional shares independent visitor-to-backend and backend-to-visitor
 // buckets across all connections belonging to one tunnel or domain entry.
 type Directional struct {
+	group     byterate.Group
 	upload    byterate.Rate
 	download  byterate.Rate
-	group     byterate.Group
 	groupOnce sync.Once
 	parentMu  sync.Mutex
 	pinned    bool

@@ -20,23 +20,26 @@ import (
 var log = slogx.Module("config")
 
 type CommonConfig struct {
-	Server           string
-	VKey             string
-	Tp               string //bridgeType kcp or tcp
-	Pipes            string // connprofile.PipesSingle or PipesMulti
-	SchedulerUp      string // connprofile.Schedulers, new protocol
-	AutoReconnection bool
-	ProxyUrl         string
-	LocalIP          string
-	DnsServer        string
-	NtpServer        string
-	NtpInterval      int
-	Client           *model.Client
+	Client *model.Client
+	Server string
+	VKey   string
+	Tp     string //bridgeType kcp or tcp
+	Pipes  string // connprofile.PipesSingle or PipesMulti
+	// SchedulerUp is connprofile.Schedulers, new protocol.
+	SchedulerUp string
+	ProxyUrl    string
+	LocalIP     string
+	DnsServer   string
+	NtpServer   string
+	// UpdateMirrors is the list of extra update download mirrors (update_mirrors).
+	UpdateMirrors string
 	// Role is the set of roles of the connection, as connprofile.NormalizeRole
 	// writes it (launch key role): empty means the roles follow from what
 	// is written for the connection.
 	Role string
 	CoreSettings
+	NtpInterval      int
+	AutoReconnection bool
 }
 
 // CoreSettings are the [common] keys of the new protocol; the zero value of
@@ -325,6 +328,8 @@ func dealCommon(s string) *CommonConfig {
 			c.DnsServer = item[1]
 		case "ntp_server":
 			c.NtpServer = item[1]
+		case "update_mirrors":
+			c.UpdateMirrors = item[1]
 		case "ntp_interval":
 			c.NtpInterval = textutil.GetIntNoErrByStr(item[1])
 		case "rate_limit":

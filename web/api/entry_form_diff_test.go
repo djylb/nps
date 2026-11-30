@@ -64,8 +64,9 @@ type diffRepo struct {
 	host   *model.Host
 }
 
-func (r *diffRepo) NextTunnelID() int { return 5 }
-func (r *diffRepo) NextHostID() int   { return 6 }
+func (r *diffRepo) GetGlobal() *model.Glob { return nil }
+func (r *diffRepo) NextTunnelID() int      { return 5 }
+func (r *diffRepo) NextHostID() int        { return 6 }
 func (r *diffRepo) GetClient(id int) (*model.Client, error) {
 	if id == r.client.Id {
 		return r.client, nil
@@ -116,7 +117,7 @@ func storedTunnel(c *model.Client) *model.Tunnel {
 func storedHost(c *model.Client) *model.Host {
 	return &model.Host{
 		Id: 1, Host: "old.example", Location: "/", Scheme: "https", Client: c, Remark: "old",
-		HeaderChange: "a:b", RespHeaderChange: "c:d", HostChange: "h", PathRewrite: "/p", RedirectURL: "u",
+		HeaderChange: "a:b", RespHeaderChange: "c:d", HostChange: "h", PathTemplate: "/p", RedirectURL: "u",
 		HttpsJustProxy: true, TlsOffload: true, AutoSSL: true, CertFile: "OLDCERT", KeyFile: "OLDKEY",
 		AutoHttps: true, AutoCORS: true, CompatMode: true, TargetIsHttps: true, IsClose: true, NoStore: false,
 		Flow:         &model.Flow{FlowLimit: 1, ExportFlow: 10, InletFlow: 20},

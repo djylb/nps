@@ -1,6 +1,7 @@
 package session
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/djylb/nps/lib/connprofile"
+	"github.com/zmuxio/zmux-go"
 )
 
 // raceStagger is how long an attempt of a type=auto race has before the next
@@ -55,40 +57,89 @@ func raceGateOf(ctx context.Context) *raceGate {
 	return g
 }
 
-// autoKey is the cache key of an entry (candidate plus network).
-func autoKey(raw, network string) string { return raw + "|" + network }
+// entryOrder ranks an entry of a race (the attempts of one candidate) by the
+// cache on network: its stage (0, 1 cooling down: every attempt cools, 2
+// standby), when its cooldown ends, its tier and its best score.
+type entryOrder struct {
+	until time.Time
+	score float64
+	stage int
+	tier  int
+}
+
+func (d *Dialer) entryOrder(g []connprofile.Candidate, network string) entryOrder {
+	o := entryOrder{stage: 1, tier: g[0].Tier}
+	for _, a := range g {
+		sc := d.cache.Score(cacheKey(a, network), carrierKind(a), "")
+		o.score = max(o.score, sc.Score)
+		switch {
+		case sc.CoolingUntil.IsZero():
+			o.stage = 0
+		case o.until.IsZero() || sc.CoolingUntil.Before(o.until):
+			o.until = sc.CoolingUntil
+		}
+	}
+	if g[0].Standby {
+		o.stage = 2
+	}
+	return o
+}
 
 // raceGroups returns the entries of the attempts in the order to dial them,
-// the attempts of one entry together, by score on network (rankLocked), in
-// rounds: the entries not cooling down, then those cooling down, then the
-// standby ones. A later round runs only when the ones before it failed, so a
-// carrier cooling down that would win the race by its shorter handshake
-// (quic at a long RTT) is still dialed when nothing else connects, and only
-// then.
+// the attempts of one entry together, in rounds: the entries not cooling
+// down by tier and score, then those cooling down by the end of their
+// cooldowns, then the standby ones. A later round runs only when the ones
+// before it failed: a session without pipes tries every carrier at once
+// (connectivity first), yet a carrier cooling down that would win by its
+// shorter handshake (quic at a long RTT) is dialed only when nothing else
+// connects.
 func (d *Dialer) raceGroups(cands []connprofile.Candidate, network string) (first, cooling, standby [][]connprofile.Candidate) {
 	byRaw := map[string][]connprofile.Candidate{}
-	var heads []connprofile.Candidate
+	var raws []string
 	for _, c := range cands {
 		if _, ok := byRaw[c.Raw]; !ok {
-			heads = append(heads, c)
+			raws = append(raws, c.Raw)
 		}
 		byRaw[c.Raw] = append(byRaw[c.Raw], c)
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	now := d.now()
-	for _, h := range d.rankLocked(heads, network) {
-		g := byRaw[h.Raw]
-		switch {
-		case h.Standby:
-			standby = append(standby, g)
-		case d.peekLocked(autoKey(h.Raw, network), now).coolUntil.After(now):
-			cooling = append(cooling, g)
+	orders := map[string]entryOrder{}
+	for _, r := range raws {
+		orders[r] = d.entryOrder(byRaw[r], network)
+	}
+	slices.SortStableFunc(raws, func(a, b string) int {
+		oa, ob := orders[a], orders[b]
+		if n := cmp.Compare(oa.stage, ob.stage); n != 0 {
+			return n
+		}
+		if oa.stage == 1 {
+			if n := oa.until.Compare(ob.until); n != 0 {
+				return n
+			}
+		}
+		return cmp.Or(cmp.Compare(oa.tier, ob.tier), cmp.Compare(ob.score, oa.score))
+	})
+	for _, r := range raws {
+		switch orders[r].stage {
+		case 0:
+			first = append(first, byRaw[r])
+		case 1:
+			cooling = append(cooling, byRaw[r])
 		default:
-			first = append(first, g)
+			standby = append(standby, byRaw[r])
 		}
 	}
 	return first, cooling, standby
+}
+
+// reportStart records a session start over c in the cache, and the attempts
+// that failed before it in the same Dial: those count against their carriers
+// only when another got through, so that a Dial that fails as a whole, as
+// with the network down, cools nothing (connectivity first).
+func (d *Dialer) reportStart(c connprofile.Candidate, failed []connprofile.Candidate, network string) {
+	d.report(c, network, zmux.CacheUsable)
+	for _, f := range failed {
+		d.report(f, network, zmux.CacheFailed)
+	}
 }
 
 // dialRace dials type=auto: the entries staggered, one winner, each round of
@@ -97,18 +148,18 @@ func (d *Dialer) dialRace(ctx context.Context, cands []connprofile.Candidate) (*
 	network := d.network()
 	first, cooling, standby := d.raceGroups(cands, network)
 	var errs []error
+	var failed []connprofile.Candidate
 	for _, set := range [][][]connprofile.Candidate{first, cooling, standby} {
 		if len(set) == 0 {
 			continue
 		}
-		s, c, err := d.raceSet(ctx, set, network)
+		s, c, lost, err := d.raceSet(ctx, set)
+		failed = append(failed, lost...)
 		if err == nil {
 			d.mu.Lock()
 			d.last = c.Key()
 			d.mu.Unlock()
-			s.mu.Lock()
-			s.autoEntry, s.autoStart = autoKey(c.Raw, network), d.now()
-			s.mu.Unlock()
+			d.reportStart(c, failed, network)
 			return s, nil
 		}
 		errs = append(errs, err)
@@ -124,18 +175,17 @@ func (d *Dialer) dialRace(ctx context.Context, cands []connprofile.Candidate) (*
 
 // raceResult is the outcome of one entry of a race.
 type raceResult struct {
-	err error
-	s   *clientSession
-	c   connprofile.Candidate
+	err    error
+	s      *clientSession
+	failed []connprofile.Candidate // attempts that failed on their own
+	c      connprofile.Candidate
 }
 
 // raceSet dials set, one entry and, every raceStagger or at a failure, the
 // next. It waits for every attempt it started; the session it returns is the
-// only one the server saw committed.
-//
-// Each entry that connected or failed on its own counts in its record on
-// network; one that lost the race does not.
-func (d *Dialer) raceSet(ctx context.Context, set [][]connprofile.Candidate, network string) (*clientSession, connprofile.Candidate, error) {
+// only one the server saw committed. failed is the attempts that failed on
+// their own, not by losing the race.
+func (d *Dialer) raceSet(ctx context.Context, set [][]connprofile.Candidate) (s *clientSession, c connprofile.Candidate, failed []connprofile.Candidate, err error) {
 	gate := newRaceGate()
 	rctx, cancel := context.WithCancel(context.WithValue(ctx, raceGateKey{}, gate))
 	defer cancel()
@@ -154,13 +204,10 @@ func (d *Dialer) raceSet(ctx context.Context, set [][]connprofile.Candidate, net
 		select {
 		case r := <-results:
 			pending--
+			failed = append(failed, r.failed...)
 			if r.err == nil {
 				cancel()
-				d.noteTry(autoKey(r.c.Raw, network), true)
-				return r.s, r.c, nil
-			}
-			if !errors.Is(r.err, errRaceLost) && ctx.Err() == nil {
-				d.noteTry(autoKey(r.c.Raw, network), false)
+				return r.s, r.c, failed, nil
 			}
 			if !errors.Is(r.err, errRaceLost) {
 				errs = append(errs, fmt.Errorf("%s: %w", r.c.Raw, r.err))
@@ -180,41 +227,30 @@ func (d *Dialer) raceSet(ctx context.Context, set [][]connprofile.Candidate, net
 			}
 		}
 	}
-	return nil, connprofile.Candidate{}, errors.Join(errs...)
+	return nil, connprofile.Candidate{}, failed, errors.Join(errs...)
 }
 
 // dialEntry tries the attempts of one entry in turn, the first that
 // establishes wins the race.
 func (d *Dialer) dialEntry(ctx context.Context, attempts []connprofile.Candidate, gate *raceGate) raceResult {
-	var last error
-	var c connprofile.Candidate
-	for _, c = range attempts {
-		dctx, cancel := context.WithTimeout(ctx, d.attemptTimeout(c))
-		s, err := d.attempt(dctx, c)
+	var r raceResult
+	for _, r.c = range attempts {
+		dctx, cancel := context.WithTimeout(ctx, d.attemptTimeout(r.c))
+		s, err := d.attempt(dctx, r.c)
 		cancel()
-		d.noteH3(c, err == nil, err)
+		d.noteH3(r.c, err == nil, err)
 		if err == nil {
 			gate.win()
-			return raceResult{s: s, c: c}
+			r.s, r.err = s, nil
+			return r
 		}
-		last = err
-		if ctx.Err() != nil {
+		r.err = err
+		if ctx.Err() != nil || errors.Is(err, errRaceLost) {
 			break
 		}
+		r.failed = append(r.failed, r.c)
 	}
-	return raceResult{c: c, err: last}
-}
-
-// autoEnded records how long the session's race entry lasted. A
-// multi-pipe session records its pipes instead (watchPipe).
-func (d *Dialer) autoEnded(s *clientSession) {
-	s.mu.Lock()
-	entry, start := s.autoEntry, s.autoStart
-	s.mu.Unlock()
-	if entry == "" || d.multi() {
-		return
-	}
-	d.noteEnded(entry, d.now().Sub(start), false)
+	return r
 }
 
 // currentNetwork names the addresses the host has now, what the cache of a

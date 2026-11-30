@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"sync"
@@ -84,11 +85,15 @@ type peerEnv struct {
 	punch    *quicPuncher
 	provider *clientSession
 	outer    *OuterSessions
-	valid    atomic.Bool
-	// askedExit is whether the last LINK asked for the server as the exit.
-	askedExit atomic.Bool
 	// exitTarget is the target the last server-exit stream named.
 	exitTarget atomic.Pointer[string]
+	// onDirect, when set, also takes what AddDirect is given.
+	onDirect atomic.Pointer[func(in, out uint64)]
+	// relayWatch is the changed callback of the last grant's WatchRelay.
+	relayWatch atomic.Pointer[func()]
+	admit      func(stop func()) (func(), error)
+	limiters   func() (coreapi.Limiter, coreapi.Limiter)
+	exitErr    error
 	echo       string
 	// Set before the LINK that should see them.
 	// directIn and directOut add up what the grant's AddDirect received.
@@ -96,15 +101,11 @@ type peerEnv struct {
 	// usageEvery is the provider's DialConfig.UsageInterval, set by
 	// startPeerUsage.
 	usageEvery time.Duration
-	// onDirect, when set, also takes what AddDirect is given.
-	onDirect atomic.Pointer[func(in, out uint64)]
-	admit    func(stop func()) (func(), error)
-	limiters func() (coreapi.Limiter, coreapi.Limiter)
-	exitErr  error
+	valid      atomic.Bool
+	// askedExit is whether the last LINK asked for the server as the exit.
+	askedExit atomic.Bool
 	// noRelay is what the grant's RelayAllowed denies.
 	noRelay atomic.Bool
-	// relayWatch is the changed callback of the last grant's WatchRelay.
-	relayWatch atomic.Pointer[func()]
 }
 
 // setNoRelay changes what RelayAllowed reports and tells the watch.
@@ -634,7 +635,7 @@ func TestPeerNestedCompression(t *testing.T) {
 	p := startPeer(t, false)
 	v := p.visitor(t, wire.ConnRelay, 0)
 	ctx := peerCtx(t)
-	c, err := v.OpenLink(ctx, coreapi.LinkRequest{Network: coreapi.NetworkTCP, ProviderTarget: true, WantReply: true, Compress: []string{"flate"}})
+	c, err := v.OpenLink(ctx, coreapi.LinkRequest{Network: coreapi.NetworkTCP, ProviderTarget: true, WantReply: true, Compress: []string{"zstd"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -654,6 +655,8 @@ func TestPeerNestedCompression(t *testing.T) {
 
 // quotaLimiter refuses every byte once the grant stopped being valid.
 type quotaLimiter struct{ valid *atomic.Bool }
+
+func (quotaLimiter) MaxBurstBytes() int64 { return -1 }
 
 func (q quotaLimiter) Acquire(_ context.Context, _, maxBytes int64) (int64, error) {
 	if !q.valid.Load() {
@@ -775,5 +778,24 @@ func TestPeerSameKeyVisitor(t *testing.T) {
 	}
 	if got := p.a.providerOf(1); got == nil || got.visitorOnly {
 		t.Fatalf("provider of client 1: %v", got)
+	}
+}
+
+// A failed punch waits its backoff, lengthened to what the server advised.
+func TestPunchWaitFollowsAdvice(t *testing.T) {
+	cause := errors.New("x")
+	for _, tc := range []struct {
+		err  error
+		want time.Duration
+	}{
+		{cause, 4 * time.Second},
+		{&coreapi.PunchFailure{Err: cause, RetryAfter: time.Minute}, time.Minute},
+		{&coreapi.PunchFailure{Err: cause, RetryAfter: time.Second}, 4 * time.Second},
+		{fmt.Errorf("wrapped: %w", &coreapi.PunchFailure{Err: cause, RelayOnly: true}), relayOnlyWait},
+		{&coreapi.PunchFailure{Err: cause, RelayOnly: true, RetryAfter: time.Hour}, time.Hour},
+	} {
+		if got := punchWait(tc.err, 4*time.Second); got != tc.want {
+			t.Errorf("%v: wait %v, want %v", tc.err, got, tc.want)
+		}
 	}
 }

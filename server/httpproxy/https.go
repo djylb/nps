@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"github.com/djylb/nps/lib/crypt"
 	"github.com/djylb/nps/lib/logevent"
 	"github.com/djylb/nps/lib/model"
+	"github.com/djylb/nps/lib/netaddr"
 	"github.com/djylb/nps/lib/proxy"
 	"github.com/djylb/nps/lib/runenv"
 	"github.com/djylb/nps/lib/servercfg"
@@ -73,7 +75,7 @@ func NewHttpsServer(httpServer *HttpServer, l net.Listener) *HttpsServer {
 		}
 	}
 	https.httpsServeListener = NewHttpsListener(l)
-	https.httpsServer = https.NewServer(https.HttpsPort, "https")
+	https.httpsServer = https.newServer(https.HttpsPort)
 
 	https.tlsNextProtos = []string{"h2", "http/1.1"}
 	if https.Http3Port != 0 {
@@ -99,6 +101,51 @@ func NewHttpsServer(httpServer *HttpServer, l net.Listener) *HttpsServer {
 	}()
 
 	return https
+}
+
+// newServer is the HTTPS server of the entry: NewServer's, refusing the
+// requests that are misdirected.
+func (s *HttpsServer) newServer(port int) *http.Server {
+	srv := s.NewServer(port, "https")
+	next := srv.Handler
+	srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.misdirected(r) {
+			w.Header().Set("Connection", "close")
+			http.Error(w, http.StatusText(http.StatusMisdirectedRequest), http.StatusMisdirectedRequest)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+	return srv
+}
+
+// misdirected reports whether r, an HTTP/2 or HTTP/3 request, names an
+// authority the certificate of its connection does not cover. Such
+// connections are shared by every name the certificate covers and no
+// other, so a browser coalescing a name onto it must not be answered from
+// the site of that name (RFC 9110 section 7.4: 421). The site is chosen
+// per request by its authority; the certificate is the one selected for
+// the SNI of the connection. AutoSSL certificates are issued per name, so
+// there another authority is always misdirected. HTTP/1.1 connections are
+// not coalesced and stay as they are.
+func (s *HttpsServer) misdirected(r *http.Request) bool {
+	if r.TLS == nil || r.ProtoMajor < 2 {
+		return false
+	}
+	host, sni := strings.TrimSuffix(strings.ToLower(netaddr.Host(r.Host)), "."), strings.TrimSuffix(strings.ToLower(r.TLS.ServerName), ".")
+	if host == sni {
+		return false
+	}
+	entry, err := s.store.FindCertByHost(sni)
+	if err != nil || entry == nil {
+		return true
+	}
+	hv := entry.View()
+	if s.autoSSL(hv) {
+		return true
+	}
+	cert, err := s.selectCert(entry, hv, sni)
+	return err != nil || certCovers(cert, host) == matchNone
 }
 
 // newCertFiles returns the cache of the certificates of the hosts, sized and
@@ -265,13 +312,14 @@ func (s *HttpsServer) checkHTTPAndRedirect(c net.Conn, rb []byte) {
 	recorded := s.accessEnabled(req.Context())
 	a := &accessState{route: "https"}
 
-	host, err := s.store.GetInfoByHost(req.Host, req)
+	m, err := s.store.MatchRequest(req.Host, req)
 	if err != nil {
 		if recorded {
 			s.writeAccess(req, a, 0, 0, start)
 		}
 		return
 	}
+	host := m.Host
 	a.route, a.host = host.Host, host.Id
 
 	redirectURL := "https://" + req.Host + req.RequestURI

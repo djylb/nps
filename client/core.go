@@ -68,6 +68,8 @@ func connectFailure(err error) (reason, hint string) {
 	switch {
 	case errors.Is(err, coreapi.ErrAuthClosed):
 		return "auth", "the server refused the client: check the vkey and that the client is enabled"
+	case errors.Is(err, coreapi.ErrRefused):
+		return "refused", "the server refused the session: see its auth_failed event for the reason"
 	case alert || header:
 		return "tls", "the tls handshake failed: check that the server address, port and carrier (type) match a tls port of the server"
 	case dns:
@@ -76,6 +78,23 @@ func connectFailure(err error) (reason, hint string) {
 		return "dial", "the server could not be reached: check the server address, the port and the firewall"
 	}
 	return "establish", ""
+}
+
+// logFailed reports a failed connect, a dial that failed or a session the
+// server refused at once, into r and the log.
+func logFailed(ctx context.Context, d coreapi.Dialer, r *Reconnect, attempt int, err error) {
+	if errors.Is(err, coreapi.ErrPlainRefused) {
+		plainHint.Do(func() {
+			log.Warn("the server did not answer on the plain tcp carrier; if it takes only tls, use -type=tls or a launch link with type=tls (or auto)", "server", d.Server())
+		})
+	}
+	reason, hint := connectFailure(err)
+	r.failed(reason)
+	args := []any{"server", d.Server(), "attempt", attempt, "reason", reason}
+	if hint != "" {
+		args = append(args, "hint", hint)
+	}
+	slogx.Emit(ctx, log, &logevent.ConnectFailed, append(args, "err", err)...)
 }
 
 // runCore is RunCore with after, which runs on each session once it is up
@@ -92,19 +111,9 @@ func runCore(ctx context.Context, d coreapi.Dialer, autoReconnect bool, after fu
 		s, err := d.Dial(ctx)
 		if err != nil {
 			attempt++
-			if errors.Is(err, coreapi.ErrPlainRefused) {
-				plainHint.Do(func() {
-					log.Warn("the server did not answer on the plain tcp carrier; if it takes only tls, use -type=tls or a launch link with type=tls (or auto)", "server", d.Server())
-				})
-			}
-			reason, hint := connectFailure(err)
-			r.failed(reason)
-			args := []any{"server", d.Server(), "attempt", attempt, "reason", reason}
-			if hint != "" {
-				args = append(args, "hint", hint)
-			}
-			slogx.Emit(ctx, log, &logevent.ConnectFailed, append(args, "err", err)...)
+			logFailed(ctx, d, r, attempt, err)
 		} else {
+			prev := attempt
 			attempt = 0
 			r.up()
 			NowStatus.Store(1)
@@ -124,7 +133,14 @@ func runCore(ctx context.Context, d coreapi.Dialer, autoReconnect bool, after fu
 			select {
 			case <-s.Done():
 				NowStatus.Store(0)
-				r.ended(s.Err())
+				stable := r.ended(s.Err())
+				if refused := errors.Is(s.Err(), coreapi.ErrAuthClosed) || errors.Is(s.Err(), coreapi.ErrRefused); refused && !stable {
+					// The server accepted the dial and refused the session at
+					// once: a failed connect, paced and reported as one.
+					attempt = prev + 1
+					logFailed(ctx, d, r, attempt, s.Err())
+					break
+				}
 				args := []any{"server", d.Server(), "carrier", s.Carrier(), "reason", "lost"}
 				if errors.Is(s.Err(), coreapi.ErrAuthClosed) {
 					_, hint := connectFailure(s.Err())

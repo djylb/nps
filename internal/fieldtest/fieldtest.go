@@ -3,6 +3,7 @@
 package fieldtest
 
 import (
+	"hash/fnv"
 	"reflect"
 	"slices"
 	"strconv"
@@ -13,23 +14,32 @@ import (
 // Fill sets every exported field of the struct v points to, and of the
 // structs its pointer fields lead to, to a value that differs from the zero
 // value and from the other fields; structs filled with different seeds differ
-// in every field, and an even seed sets the booleans. Fields of the sync packages are left alone.
+// in every field, and an even seed sets the booleans. Fields of the sync
+// packages are left alone. A field's value depends only on its path and the
+// seed, so adding a field leaves the values of the others unchanged.
 func Fill(v any, seed int) {
-	n := seed
-	fill(reflect.ValueOf(v).Elem(), &n, 0, seed%2 == 0)
+	fill(reflect.ValueOf(v).Elem(), "", seed, 0, seed%2 == 0)
 }
 
 var timeType = reflect.TypeFor[time.Time]()
 
-func fill(v reflect.Value, n *int, depth int, b bool) {
-	*n++
+// number is the value of the field at path for seed: positive, and distinct
+// across fields and seeds in practice.
+func number(path string, seed int) int64 {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(path + "#" + strconv.Itoa(seed)))
+	return int64(h.Sum32()%1_000_000) + 1
+}
+
+func fill(v reflect.Value, path string, seed, depth int, b bool) {
 	if depth > 4 {
 		return
 	}
+	n := number(path, seed)
 	switch v.Kind() {
 	case reflect.Struct:
 		if v.Type() == timeType {
-			v.Set(reflect.ValueOf(time.Unix(int64(1_600_000_000+*n), 0).UTC()))
+			v.Set(reflect.ValueOf(time.Unix(1_600_000_000+n, 0).UTC()))
 			return
 		}
 		for i := 0; i < v.NumField(); i++ {
@@ -37,32 +47,32 @@ func fill(v reflect.Value, n *int, depth int, b bool) {
 			if !f.IsExported() || isSync(f.Type) {
 				continue
 			}
-			fill(v.Field(i), n, depth+1, b)
+			fill(v.Field(i), path+"."+f.Name, seed, depth+1, b)
 		}
 	case reflect.Pointer:
 		if v.Type().Elem().Kind() != reflect.Struct || isSync(v.Type().Elem()) {
 			return
 		}
 		p := reflect.New(v.Type().Elem())
-		fill(p.Elem(), n, depth+1, b)
+		fill(p.Elem(), path, seed, depth+1, b)
 		v.Set(p)
 	case reflect.String:
-		v.SetString("v" + strconv.Itoa(*n))
+		v.SetString("v" + strconv.FormatInt(n, 10))
 	case reflect.Bool:
 		v.SetBool(b)
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		v.SetInt(int64(*n))
+		v.SetInt(n%(1<<(v.Type().Bits()-2)-1) + 1)
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		v.SetUint(uint64(*n))
+		v.SetUint(uint64(n%(1<<(v.Type().Bits()-1)-1) + 1))
 	case reflect.Slice:
 		s := reflect.MakeSlice(v.Type(), 1, 1)
-		fill(s.Index(0), n, depth+1, b)
+		fill(s.Index(0), path+"[0]", seed, depth+1, b)
 		v.Set(s)
 	case reflect.Map:
 		m := reflect.MakeMap(v.Type())
 		k, e := reflect.New(v.Type().Key()).Elem(), reflect.New(v.Type().Elem()).Elem()
-		fill(k, n, depth+1, b)
-		fill(e, n, depth+1, b)
+		fill(k, path+"{k}", seed, depth+1, b)
+		fill(e, path+"{v}", seed, depth+1, b)
 		m.SetMapIndex(k, e)
 		v.Set(m)
 	default: // the other kinds are left zero

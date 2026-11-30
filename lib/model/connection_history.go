@@ -100,12 +100,20 @@ func (h *ConnectionHistory) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// RecordConnection records a connection or its end in the history and counts
+// both as the client being seen.
 func (s *Client) RecordConnection(online bool, now time.Time) {
-	if s.Id <= 0 || s.ConnectionHistory == nil {
+	if s.Id <= 0 {
+		return
+	}
+	s.MarkSeen(now)
+	if s.ConnectionHistory == nil {
 		return
 	}
 	s.ConnectionHistory.record(online, now)
 }
+
+const lastSeenLayout = "2006-01-02 15:04:05"
 
 // LastSeenTime snapshots the legacy last-online value without changing its meaning.
 func (s *Client) LastSeenTime() string {
@@ -115,8 +123,31 @@ func (s *Client) LastSeenTime() string {
 }
 
 // MarkSeen updates the legacy last-online value used by full and live lists.
+// The value only moves forward: an earlier time, as a clock set back gives,
+// leaves it as it is.
 func (s *Client) MarkSeen(now time.Time) {
+	s.KeepSeen(now.Format(lastSeenLayout))
+}
+
+// KeepSeen moves the last-online value to seen if that is later. Replacing a
+// client with an older copy, or loading an older file over a running one,
+// uses it to keep the later of the two.
+func (s *Client) KeepSeen(seen string) {
 	s.Lock()
 	defer s.Unlock()
-	s.LastOnlineTime = now.Format("2006-01-02 15:04:05")
+	s.LastOnlineTime = laterSeen(s.LastOnlineTime, seen)
+}
+
+// laterSeen returns the later of two last-online values; a value that is not
+// a time loses against one that is.
+func laterSeen(a, b string) string {
+	ta, ea := time.ParseInLocation(lastSeenLayout, a, time.Local)
+	tb, eb := time.ParseInLocation(lastSeenLayout, b, time.Local)
+	switch {
+	case eb != nil:
+		return a
+	case ea != nil || tb.After(ta):
+		return b
+	}
+	return a
 }
