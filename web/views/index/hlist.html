@@ -14,7 +14,32 @@
                 <i class="fa fa-search" aria-hidden="true"></i>
                 <input class="form-control" id="hlSearch" type="search" langtag="info-hostsearch" placeholder="" autocomplete="off" spellcheck="false">
             </label>
-            <button type="button" class="nps-btn nps-btn-icon" id="hlRefresh" langtitle="word-refresh"><i class="fa fa-sync-alt" aria-hidden="true"></i><span class="sr-only" langtag="word-refresh"></span></button>
+            <div class="hl-filter-wrap">
+                <button type="button" class="nps-btn hl-filter-btn" id="hlFilterBtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="hlFilterPop"><i class="fa fa-filter" aria-hidden="true"></i><span langtag="word-filter"></span><span class="hl-badge" id="hlFilterBadge" hidden></span><i class="fa fa-angle-down hl-caret" aria-hidden="true"></i></button>
+                <div class="hl-pop" id="hlFilterPop" role="dialog" aria-labelledby="hlFilterTitle" hidden>
+                    <div class="hl-pop-head">
+                        <span class="hl-pop-title" id="hlFilterTitle" langtag="word-filter"></span>
+                        <button type="button" class="hl-link" id="hlFilterClear" hidden><span langtag="word-clearfilter"></span></button>
+                    </div>
+                    <div class="hl-filters" id="hlFilters">
+                        <select class="form-control" id="hlFilterClient" data-filter="client" aria-label="client" langtitle="word-client" hidden></select>
+                        <select class="form-control" id="hlFilterStatus" data-filter="status" aria-label="status" langtitle="word-status">
+                            <option value="" langtag="info-filterstatus"></option>
+                            <option value="online" langtag="word-online"></option>
+                            <option value="offline" langtag="word-offline"></option>
+                        </select>
+                        <select class="form-control" id="hlFilterState" data-filter="state" aria-label="state">
+                            <option value="" langtag="info-filterstate"></option>
+                            <option value="enabled" langtag="word-enabled"></option>
+                            <option value="disabled" langtag="word-paused"></option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+            <div class="hl-refresh-tools">
+                <button type="button" class="nps-btn nps-btn-icon" id="hlRefresh" langtitle="word-refresh"><i class="fa fa-sync-alt" aria-hidden="true"></i><span class="sr-only" langtag="word-refresh"></span></button>
+                <span id="hlLive"></span>
+            </div>
         </div>
         <div class="nps-batchbar" id="hlBatch" hidden>
             <span class="nps-batch-count" id="hlBatchCount" aria-live="polite"></span>

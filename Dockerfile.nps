@@ -19,6 +19,8 @@ RUN mkdir -p /app && \
     cp ./conf/geosite.dat /app/geosite.dat.sample && \
     cp ./conf/geoip.dat.version /app/geoip.dat.version.sample && \
     cp ./conf/geosite.dat.version /app/geosite.dat.version.sample && \
+    cp ./conf/asn.csv /app/asn.csv.sample && \
+    cp ./conf/asn.csv.version /app/asn.csv.version.sample && \
     cp ./scripts/entrypoint_nps.sh /app/entrypoint.sh && \
     chmod +x /app/entrypoint.sh
 

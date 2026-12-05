@@ -116,6 +116,7 @@ type Bridge struct {
 	lookup             atomic.Pointer[TunnelLookup]
 	ipRegListener      atomic.Pointer[netx.ChanListener]
 	accessGuesses      sync.Map // client id -> *guessBucket
+	droppedAt          sync.Map // client id -> time.Time its last session ended
 	corePushes         sync.Map // coreapi.Session -> *healthPush
 	coreServicesOf     sync.Map // coreapi.Session -> []coreapi.ServiceInfo
 	fingerprint        []byte   // of cert
@@ -215,6 +216,7 @@ func (s *Bridge) delClient(id int, reason string) {
 			return
 		}
 
+		s.droppedAt.Store(id, time.Now())
 		s.recordConnection(id, false, v.(*Client), reason)
 		s.revokeSecretClient(id)
 		if s.store.IsPubClient(id) {
@@ -388,6 +390,7 @@ func (s *Bridge) AddLocalClient(id int, version string) bool {
 func (s *Bridge) storeClient(id int, client *Client) {
 	s.presenceMu.Lock()
 	defer s.presenceMu.Unlock()
+	s.droppedAt.Delete(id)
 	s.Client.Store(id, client)
 	s.recordConnection(id, true, client, "")
 }

@@ -15,9 +15,12 @@
             || (active && ($(active).is('input,textarea,select,[contenteditable="true"]')))
             || $('.modal.show,.modal.in,.list-batch-running').length > 0;
     }
-    window.npsAutoRefresh = function (task, container) {
+    // npsAutoRefresh(task, container, options): options.compact draws a small
+    // icon toggle (title says on or off) instead of the labelled button.
+    window.npsAutoRefresh = function (task, container, options) {
         var enabled = true, pending = null, timer = null, stopped = false, dragging = false, failures = 0;
-        var button = $('<button type="button" class="btn btn-success btn-xs nps-auto-refresh" aria-pressed="true" style="margin-left:12px;white-space:nowrap;padding:3px 8px;font-size:12px;line-height:1.4"></button>');
+        var compact = !!(options && options.compact);
+        var button = compact ? $('<button type="button" class="nps-btn nps-btn-icon nps-auto-refresh hl-autorefresh" aria-pressed="true"></button>') : $('<button type="button" class="btn btn-success btn-xs nps-auto-refresh" aria-pressed="true" style="margin-left:12px;white-space:nowrap;padding:3px 8px;font-size:12px;line-height:1.4"></button>');
         var host = $(container).first();
         if (!host.length) {
             host = $('<div class="nps-refresh-control" style="margin-left:auto;flex-shrink:0"></div>').appendTo($('.wrapper .ibox-title').first());
@@ -25,6 +28,16 @@
         host.append(button);
         function eligible() { return !stopped && enabled && foreground() && !dragging && !selectable(); }
         function label() {
+            if (compact) {
+                var key = enabled ? 'word-autorefreshon' : 'word-autorefreshoff';
+                // the title sits on an inner span that fills the button: setLang reaches descendants only
+                button.toggleClass('hl-on', enabled).attr('aria-pressed', String(enabled)).empty()
+                    .append($('<span class="hl-ar-in"></span>').attr('langtitle', key)
+                        .append($('<i aria-hidden="true" class="fa fa-bolt"></i>'))
+                        .append($('<span class="sr-only"></span>').attr('langtag', key).text(key)));
+                if ($.fn.setLang && window.languages && window.languages.content) $('body').setLang('.nps-auto-refresh');
+                return;
+            }
             button.toggleClass('btn-success', enabled).toggleClass('btn-default', !enabled)
                 .attr('aria-pressed', String(enabled)).empty()
                 .append($('<i aria-hidden="true" class="fa"></i>').addClass(enabled ? 'fa-refresh' : 'fa-pause'))
@@ -78,6 +91,9 @@
         for (var i = 0; i < keys.length - 1; i++) { target = target[keys[i]] || (target[keys[i]] = {}); }
         target[keys[keys.length - 1]] = value;
     }
+    // the field helpers, for pages that patch their own rows
+    window.npsLivePath = path;
+    window.npsLiveAssign = assign;
     window.npsLiveValue = function (field, html) {
         return '<span data-live-field="' + field + '">' + html + '</span>';
     };

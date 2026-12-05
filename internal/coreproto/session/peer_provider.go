@@ -89,11 +89,11 @@ func (r *relayWriter) CarrierConn() any {
 // linkGate is the seal.Gate of one link: its one handle.
 type linkGate struct{ handle, psk []byte }
 
-func (g *linkGate) Resolve(_ context.Context, h []byte, _ netip.AddrPort) ([]byte, error) {
+func (g *linkGate) Resolve(_ context.Context, h []byte, _ netip.AddrPort) (seal.Resolution, error) {
 	if subtle.ConstantTimeCompare(h, g.handle) != 1 {
-		return nil, errUnknownHandle
+		return seal.Resolution{}, errUnknownHandle
 	}
-	return g.psk, nil
+	return seal.Resolution{PSK: g.psk}, nil
 }
 func (g *linkGate) Credential(context.Context, seal.CredentialRequest) (*seal.Credential, error) {
 	return nil, nil

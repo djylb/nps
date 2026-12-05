@@ -85,6 +85,10 @@ var (
 	// tunnel's relay permission changes: C=0, a server that does not know it
 	// answers once and closes, as before.
 	KeyRelayWatch = key(29, false, false)
+	// KeyInstallID in Hello is npc's install ID for this server account, a
+	// lowercase UUID string for the server to show; C=0, so an older server
+	// ignores it.
+	KeyInstallID = key(30, false, true)
 )
 
 // Common is the table of the common fields.
@@ -94,6 +98,7 @@ var Common = newSchema(
 	one(KeySeq), one(KeyTunnel), one(KeyAccess), one(KeyLinkKey), one(KeyConnMode), one(KeyScope),
 	one(KeyNameDest), many(KeyCompressAlg), one(KeyServerExit), one(KeyBackground),
 	one(KeyServerAddr), one(KeyTargetType), one(KeyProviderTarget), one(KeyVisitorOnly), one(KeyNoRelay), one(KeyRelayWatch), one(KeyLocalAddr),
+	one(KeyInstallID),
 )
 
 // Capabilities (§2.3).

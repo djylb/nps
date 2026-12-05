@@ -17,7 +17,7 @@ nps 的全部状态都是 `conf` 目录里的几个文件，没有数据库。�
 | 证书和私钥 | `https_default_cert_file`、`https_default_key_file`、`web_cert_file`、`web_key_file`、`bridge_cert_file`、`bridge_key_file` 指向的文件（配置里直接写 PEM 文本的不用另外备份） | 如果用了自己的证书则必须 |
 | `ssl_path` 目录 | 自动申请得到的证书及缓存，发布包自带配置里是 `conf/ssl` | 建议；丢了会重新申请，注意证书机构有申请频率限制 |
 | 自定义文件 | `error_page`、`fallback_404_file`、`shaping_file` 等你自己放的文件 | 用了就要 |
-| `geoip.dat`、`geosite.dat` | Geo 数据 | 不用，随时可以用 `nps update-geo` 重新下载 |
+| `geoip.dat`、`geosite.dat`、`asn.csv` | Geo 数据 | 不用，随时可以用 `nps geo update all` 重新下载 |
 
 说明：
 

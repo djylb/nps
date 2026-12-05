@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"net"
 	"os"
-	"runtime"
 	"time"
 
 	"github.com/djylb/nps/client"
@@ -18,7 +17,8 @@ import (
 	"github.com/djylb/nps/lib/config"
 	"github.com/djylb/nps/lib/conn"
 	"github.com/djylb/nps/lib/connprofile"
-	"github.com/djylb/nps/lib/version"
+	"github.com/djylb/nps/lib/install"
+	"github.com/djylb/nps/lib/installid"
 	"github.com/quic-go/quic-go"
 )
 
@@ -65,8 +65,10 @@ func DialConfig(cfg *config.CommonConfig, server string) (session.DialConfig, er
 		Scheduler:  scheduler,
 		VKey:       cfg.VKey,
 		Pin:        pin,
-		Agent:      "npc/" + version.VERSION + " " + runtime.GOOS + "/" + runtime.GOARCH,
+		Agent:      install.Agent(),
 		Label:      label,
+		// One ID per server account, the same over every candidate and pipe.
+		InstallID: installid.Derive("nps:" + cfg.VKey),
 		Dial: func(ctx context.Context, _, addr string) (net.Conn, error) {
 			timeout := 15 * time.Second
 			if d, ok := ctx.Deadline(); ok {

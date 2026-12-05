@@ -37,7 +37,8 @@ nps [参数] [子命令]
 | `restart` | 是 | 重启系统服务 |
 | `update` | 是 | 更新到最新版本，已是最新则什么也不做，见下文[update 和 update-force](#update-和-update-force) |
 | `update-force` | 是 | 强制更新，已是最新或更新版本时也重新安装一次最新版 |
-| `update-geo [geoip\|geosite]` | 视文件位置 | 更新 IP 归属地数据，见下文[update-geo](#update-geo) |
+| `geo [status\|update\|remove] [名字…]` | 视文件位置 | 查看、更新或移除 Geo 数据，见下文[geo](#geo) |
+| `update-geo [名字…]` | 视文件位置 | 同 `geo update` |
 | `version` | 否 | 显示版本，和 `-v` 一样 |
 | `service` | | 供系统服务管理器调用的内部子命令，运行 nps 本体，不要手动使用 |
 
@@ -78,14 +79,21 @@ update_mirrors=https://mirror.example.com/nps,https://mirror2.example.com/nps
 
 每个源是一个基础地址（`http://` 或 `https://`），目录结构同 GitHub 发布页：`<基础地址>/channel/manifest.json`（旁边放 `manifest.json.sha256sum`），以及 `<基础地址>/<版本标签>/<文件名>`。后备源不被信任：清单签名和文件摘要照常验证，HTTPS 证书始终验证。写错的地址会被忽略并报警告。`nps.conf` 中的改动无需重启即生效。
 
-### update-geo
+### geo
 
-`nps update-geo` 更新访问控制名单用到的 IP 归属地数据：
+`nps geo` 管理访问控制名单用到的 Geo 数据：`geoip`（`geoip:` 规则）、`geosite`（`geosite:` 规则）和 `asn`（`asn:` 规则）。文件不存在时，对应规则不启用。
 
-- 不带名字：更新 `geoip.dat`，以及磁盘上已存在的 `geosite.dat`。
-- `nps update-geo geoip` 或 `nps update-geo geosite`：只更新指定的一个。`geosite.dat` 不存在时不会自动下载，要用 `geosite` 明确指定。
+```bash
+nps geo                    # 查看各文件：是否启用、版本、大小、修改时间、路径
+nps geo update             # 更新 geoip，以及已经存在的其他文件
+nps geo update asn         # 下载或更新指定文件，可以写多个：nps geo update geosite asn
+nps geo update all         # 下载或更新全部文件
+nps geo remove asn         # 删除指定文件，重启 nps 后对应规则关闭
+```
 
-文件位置由配置里的 `geoip_path`、`geosite_path` 决定（默认 `conf/geoip.dat`、`conf/geosite.dat`，相对运行目录）。已是最新时显示 `Geodata is up to date`。运行中的 nps 会在一分钟内用上新文件，不用重启。
+`update` 逐个显示结果：`updated`（已更新）、`up to date`（已是最新）或 `failed:` 加原因，有失败时退出码为 1。运行中的 nps 会在一分钟内用上新文件，不用重启。`nps update-geo …` 与 `nps geo update …` 相同。`update` 可简写为 `up`，`remove` 可简写为 `rm`。
+
+文件位置由配置里的 `geoip_path`、`geosite_path`、`asn_path` 决定（默认 `conf/geoip.dat`、`conf/geosite.dat`、`conf/asn.csv`，相对运行目录）。
 
 ## 配置文件在哪里
 
@@ -136,5 +144,5 @@ nps 先确定**运行目录**，再在里面找配置文件。数据文件（`co
 | 状态码 | 含义 |
 | --- | --- |
 | `0` | 正常 |
-| `1` | 读取配置失败、日志设置错误、启动或安装失败、`update`/`update-geo` 失败 |
+| `1` | 读取配置失败、日志设置错误、启动或安装失败、`update`/`geo update` 失败 |
 | `2` | 子命令不认识 |

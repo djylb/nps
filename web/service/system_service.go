@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"errors"
-	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -65,7 +64,7 @@ type SystemService interface {
 	// GeoDataStatus describes the geodata files of the access lists.
 	GeoDataStatus() GeoDataStatus
 	// UpdateGeoData downloads the latest release of the geodata file called
-	// name, geoip or geosite, or of geoip and the files present when name is
+	// name, geoip, geosite or asn, or of geoip and the files present when name is
 	// empty, and applies it.
 	UpdateGeoData(name string) (GeoDataStatus, error)
 	// ReloadConfig reloads the config file into the running server and
@@ -166,12 +165,10 @@ func (s DefaultSystemService) ReloadConfig() servercfg.Report {
 
 func (DefaultSystemService) GeoDataStatus() GeoDataStatus {
 	var st GeoDataStatus
-	for _, f := range geoFiles() {
-		fs := GeoFileStatus{Name: f.Name, Path: f.Path, Version: install.GeoDataVersion(f.Path)}
-		if fi, err := os.Stat(f.Path); err == nil {
-			fs.Exists = true
-			fs.Size = fi.Size()
-			fs.ModTime = fi.ModTime().Format("2006-01-02 15:04:05")
+	for _, g := range install.GeoStatusOf(geoFiles()) {
+		fs := GeoFileStatus{Name: g.File.Name, Path: g.File.Path, Version: g.Version, Exists: g.Exists, Size: g.Size}
+		if g.Exists {
+			fs.ModTime = g.ModTime.Format("2006-01-02 15:04:05")
 		}
 		st.Files = append(st.Files, fs)
 	}
@@ -195,8 +192,8 @@ func (s DefaultSystemService) UpdateGeoData(name string) (GeoDataStatus, error) 
 	if err != nil {
 		return s.GeoDataStatus(), err
 	}
-	res, err := install.UpdateGeoData(files)
-	if res != nil && len(res.Updated) > 0 {
+	res, err := install.UpdateGeoData(files, nil)
+	if res.Changed() {
 		file.RefreshAccessLists()
 	}
 	return s.GeoDataStatus(), err

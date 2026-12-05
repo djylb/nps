@@ -9,8 +9,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/djylb/lifecycle/rt"
 )
 
 const header = "nps-instance-key-v1\n"
@@ -27,16 +30,6 @@ func LoadOrCreate(path string) (*Key, error) {
 	if !errors.Is(err, os.ErrNotExist) {
 		return key, err
 	}
-	// Write in the destination directory so linking the completed file is atomic.
-	// A hard link publishes without overwriting a concurrent creator's key.
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".instance-key-*")
-	if err != nil {
-		return nil, fmt.Errorf("create instance key: %w", err)
-	}
-	name := tmp.Name()
-	// Cleanup is best-effort; the successful path checks Close before publishing.
-	defer func() { _ = os.Remove(name) }()
-	defer func() { _ = tmp.Close() }()
 	secret := make([]byte, keySize)
 	if _, err = rand.Read(secret); err != nil {
 		return nil, fmt.Errorf("generate instance key: %w", err)
@@ -44,16 +37,14 @@ func LoadOrCreate(path string) (*Key, error) {
 	data := append([]byte(header), secret...)
 	checksum := sha256.Sum256(data)
 	data = append(data, checksum[:]...)
-	if _, err = tmp.Write(data); err != nil {
-		return nil, fmt.Errorf("write instance key: %w", err)
+	// PublishNew never overwrites a concurrent creator's key: the loser
+	// gets fs.ErrExist and reads the winner's.
+	dir, err := rt.OpenOSFS(filepath.Dir(path))
+	if err != nil {
+		return nil, fmt.Errorf("create instance key: %w", err)
 	}
-	if err = tmp.Sync(); err != nil {
-		return nil, fmt.Errorf("sync instance key: %w", err)
-	}
-	if err = tmp.Close(); err != nil {
-		return nil, fmt.Errorf("close instance key: %w", err)
-	}
-	if err = os.Link(name, path); err != nil && !errors.Is(err, os.ErrExist) {
+	defer func() { _ = dir.Close() }()
+	if err = rt.PublishNew(dir, filepath.Base(path), bytes.NewReader(data), 0o600); err != nil && !errors.Is(err, fs.ErrExist) {
 		return nil, fmt.Errorf("publish instance key %s: %w", path, err)
 	}
 	return read(path)

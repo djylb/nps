@@ -70,7 +70,7 @@ func TestScopeResolved(t *testing.T) {
 
 // Missing geodata does not block: deny does not match, allow matches.
 func TestScopeGeodataMissingAllows(t *testing.T) {
-	SetGeoData("", "")
+	SetGeoData("", "", "")
 	d, err := CompileScope("deny geoip:cn\n", nil)
 	if err != nil {
 		t.Fatal(err)

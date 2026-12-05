@@ -43,20 +43,22 @@ login_acl_rules=127.0.0.1,10.0.0.0/8
 | `geoip:cn` | Geo 数据中的国家或地区 |
 | `geoip:!cn` | 除该国家或地区以外 |
 | `geoip:private` | 内网和保留地址（不需要 Geo 数据） |
+| `asn:13335`、`asn:AS13335` | 该自治系统号（ASN）的地址 |
+| `asn:!13335` | 除该自治系统以外 |
 | `ext-ip:文件名:代码` | Geo 数据目录下其他文件中的分类（仅全局名单可用） |
 
 不支持 `1.1.1.1-1.1.1.5` 这类区间写法，请改用网段；前缀拼错（如 `geoipp:cn`）也会被判为无效。客户端、隧道和域名转发的名单每份最多 1000 条，可通过 `nps.conf` 的 `acl_max_rules` 修改（`0` 为不限制）。规则在保存时校验，有误时会提示具体行号，保存后统一为规范写法（例如 `10.1.2.3/8` 存为 `10.0.0.0/8`）。
 
 ### Geo 数据
 
-`geoip:` 和 `geosite:` 规则使用 [Loyalsoldier/v2ray-rules-dat](https://github.com/Loyalsoldier/v2ray-rules-dat) 的 `geoip.dat` 和 `geosite.dat`。Docker 镜像已附带，二进制发布包不附带，需要先下载；默认位于 `conf` 目录，路径可通过 `geoip_path`、`geosite_path` 修改。
+`geoip:` 和 `geosite:` 规则使用 [Loyalsoldier/v2ray-rules-dat](https://github.com/Loyalsoldier/v2ray-rules-dat) 的 `geoip.dat` 和 `geosite.dat`；`asn:` 规则使用 [sapics/ip-location-db](https://github.com/sapics/ip-location-db) 的 `origin-asn.csv`（IPv4 和 IPv6，PDDL 许可，每日更新），本地保存为 `asn.csv`。Docker 镜像已附带这三个文件，二进制发布包不附带，需要先下载；默认位于 `conf` 目录，路径可通过 `geoip_path`、`geosite_path`、`asn_path` 修改。
 
-有文件才启用。`geosite.dat` 默认不下载，需要时更新一次即可；删除文件即关闭。
+有文件才启用。`geosite.dat` 和 `asn.csv` 默认不下载，需要时下载一次即可（如 `nps geo update asn`）；`nps geo remove asn` 删除文件，重启后关闭。`nps geo` 可以查看哪些已启用。
 
-更新方式（两个文件可分别更新）：
+更新方式（每个文件可分别更新）：
 
 - 在 Web 管理界面的全局参数页点击对应文件的更新按钮；
-- 或执行 `nps update-geo geoip`、`nps update-geo geosite`，不带参数时更新 geoip 和已存在的其他文件（运行中的 nps 会在一分钟内自动生效）。更新结果在日志里是 `source_updated` 或 `source_failed` 事件。
+- 或执行 `nps geo update`（更新 geoip 和已存在的其他文件），也可以指定名字，如 `nps geo update geosite asn`（运行中的 nps 会在一分钟内自动生效）。更新结果在日志里是 `source_updated` 或 `source_failed` 事件。
 
 文件缺失时，相关规则不生效并记录日志，其余规则照常生效：含这类规则的白名单不作限制，全部放行；黑名单中的这些规则不拦截。注意这是默认放行，依赖 Geo 规则做访问控制时请确认文件已下载。
 

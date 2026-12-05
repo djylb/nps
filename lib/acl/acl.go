@@ -17,17 +17,18 @@ import (
 // loaded once for all of them.
 var geo = geomatch.NewGeoData(geomatch.GeoFiles{})
 
-// SetGeoData sets the geoip and geosite files. Lists compiled from other
-// files are recompiled by RefreshGeoData. ext-ip: rules of the
-// global lists resolve relative names next to the geoip file.
-func SetGeoData(ipFile, siteFile string) {
-	geo.SetFiles(geomatch.GeoFiles{IP: ipFile, Site: siteFile})
+// SetGeoData sets the geoip, geosite and AS number files of geoip:,
+// geosite: and asn: rules. Lists compiled from other files are recompiled by
+// RefreshGeoData. ext-ip: rules of the global lists resolve relative names
+// next to the geoip file.
+func SetGeoData(ipFile, siteFile, asnFile string) {
+	geo.SetFiles(geomatch.GeoFiles{IP: ipFile, Site: siteFile, ASN: asnFile})
 }
 
-// GeoFiles returns the geoip and geosite files.
-func GeoFiles() (ipFile, siteFile string) {
+// GeoFiles returns the geoip, geosite and AS number files.
+func GeoFiles() (ipFile, siteFile, asnFile string) {
 	f := geo.Files()
-	return f.IP, f.Site
+	return f.IP, f.Site, f.ASN
 }
 
 // RefreshGeoData checks the geodata files once for all lists and recompiles

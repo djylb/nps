@@ -99,7 +99,7 @@
                             <strong>{{.Name}}</strong> <small class="text-muted">{{.Path}}</small>
                             <div class="m-t-xs">
                                 {{if .Exists}}{{if .Version}}{{.Version}} · {{end}}{{.ModTime}} · {{.Size}} B{{else}}<span class="text-danger" langtag="word-filemissing"></span>{{end}}
-                                <button class="btn btn-primary btn-xs m-l-sm" data-name="{{.Name}}" onclick="updateGeoData(this, this.getAttribute('data-name').replace('.dat', ''))" type="button">
+                                <button class="btn btn-primary btn-xs m-l-sm" data-name="{{.Name}}" onclick="updateGeoData(this, this.getAttribute('data-name'))" type="button">
                                     <i class="fa fa-fw fa-cloud-download-alt"></i> <span langtag="word-update"></span>
                                 </button>
                             </div>

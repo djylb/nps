@@ -40,10 +40,11 @@ type AppConfig struct {
 	PprofIP   string
 	PprofPort string
 	NTPServer string
-	// GeoIPPath and GeoSitePath are the geodata files of the access lists,
-	// relative to the run path unless absolute.
+	// GeoIPPath, GeoSitePath and ASNPath are the geodata files of the
+	// access lists, relative to the run path unless absolute.
 	GeoIPPath   string
 	GeoSitePath string
+	ASNPath     string
 	// IPRegisterIP and IPRegisterPort, when the port is set, serve the
 	// registration page on a listener of its own.
 	IPRegisterIP string
@@ -417,6 +418,7 @@ func buildSnapshot(values map[string]any) *Snapshot {
 		UpdateMirrors:      splitAndTrimCSV(r.stringValue("update_mirrors")),
 		GeoIPPath:          r.stringDefault("conf/geoip.dat", "geoip_path"),
 		GeoSitePath:        r.stringDefault("conf/geosite.dat", "geosite_path"),
+		ASNPath:            r.stringDefault("conf/asn.csv", "asn_path"),
 		AclMaxRules:        r.intDefault(1000, "acl_max_rules"),
 		IPRegisterMaxHours: r.intDefault(2, "ip_register_max_hours"),
 		IPRegisterIP:       r.stringDefault("0.0.0.0", "ip_register_ip"),
@@ -671,7 +673,7 @@ func buildSnapshot(values map[string]any) *Snapshot {
 
 	cfg.Proxy = ProxyConfig{
 		AddOriginHeader:    r.boolDefault(false, "http_add_origin_header"),
-		ResponseTimeout:    r.intDefault(100, "http_proxy_response_timeout"),
+		ResponseTimeout:    r.intDefault(0, "http_proxy_response_timeout"),
 		ErrorPage:          r.stringDefault("web/static/page/error.html", "error_page"),
 		ErrorPageTimeLimit: r.stringValue("error_page_time_limit"),
 		ErrorPageFlowLimit: r.stringValue("error_page_flow_limit"),

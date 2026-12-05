@@ -217,7 +217,8 @@ alt=<协议>://<地址>:<端口>[@主机[:端口]][/路径][?k=v;k=v]
 
 - 内容能决定 npc 连接哪个服务端，只使用可信的来源。`http://` 会报警告，`https://` 不允许跳转到 `http://`。
 - 超时 15 秒，上限 1 MiB，最多跟随 5 次跳转。
-- 只能定义连接，访问在本机用 `-L=…&via=连接名` 给出。加 `-launch_url_access=true` 时也可以定义访问，这时网址内容决定 npc 在本机开哪些端口，只对可信来源打开。除此之外，出现 `access`、隧道、域名段，引用其他网址或文件，使用 `{{` 模板，或设置 `multi_account`、`cert_file`、`key_file`、`local_path`、`strip_pre`、`pprof_addr`、`dns_server`，都按读取失败处理。
+- 请求只带两个识别用的请求头：`User-Agent: npc-launch/版本 (系统; 架构)`，特殊构建（如 `win7`、`v7`、`softfloat`）在括号里多一项，如 `npc-launch/0.35.7 (windows; amd64; win7)`；以及 `X-NPC-Install-ID`，即按该网站（协议、域名、端口）派生的[安装 ID](/reference/npc-config.md?id=安装-id)，跳转到别的网站时换成那个网站的值，关闭安装 ID 时不发送。它相当于一个只给该网站的第一方 Cookie，网站之间无法关联。不发送主机名、系统版本、运行方式等其他信息。这两个请求头都可以伪造，只用于区分和统计，鉴权仍靠网址里的令牌和连接用的密钥。
+- 只能定义连接，访问在本机用 `-L=…&via=连接名` 给出。加 `-launch_url_access=true` 时也可以定义访问，这时网址内容决定 npc 在本机开哪些端口，只对可信来源打开。除此之外，出现 `access`、隧道、域名段，引用其他网址或文件，使用 `{{` 模板，或设置 `multi_account`、`cert_file`、`key_file`、`local_path`、`strip_pre`、`pprof_addr`、`dns_server`、`install_id`，都按读取失败处理。
 
 读取失败时的行为：
 

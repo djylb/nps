@@ -570,6 +570,9 @@ type Client struct {
 	Mode      string // bridge mode
 	Addr      string // client ip
 	LocalAddr string // client local ip
+	// InstallID is the install ID npc last sent in Hello for this account: a
+	// lowercase UUID string, shown and never trusted.
+	InstallID string `json:",omitempty"`
 	Remark    string // remark
 	Status    bool   // allowed to connect
 	// LaunchForm is the start command form the web page saved, opaque to the

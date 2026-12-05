@@ -21,6 +21,10 @@ const clientConnectGraceWindow = 3 * time.Second
 // defaultLinkOpenTimeout bounds opening a link when the link carries no timeout.
 const defaultLinkOpenTimeout = 5 * time.Second
 
+// reconnectGrace is how long after its session ended a client counts as
+// reconnecting, so that links to it wait for it rather than fail.
+const reconnectGrace = 30 * time.Second
+
 func linkOpenTimeout(link *conn.Link) time.Duration {
 	if link.Option.Timeout > 0 {
 		return link.Option.Timeout
@@ -49,10 +53,17 @@ func (s *Bridge) openLink(clientId int, link *conn.Link, taskID int) (target net
 		return nil, errors.New("link is nil")
 	}
 
+	// One open of the link, waits included, takes at most its timeout.
+	deadline := time.Now().Add(linkOpenTimeout(link))
 	clientValue, ok := s.Client.Load(clientId)
 	if !ok {
-		err = fmt.Errorf("the client %d is not connect", clientId)
-		return
+		// A client dropped by a short outage reconnects in seconds: wait for
+		// it as long as the link may take to open, instead of failing what
+		// arrives in between.
+		if clientValue, ok = s.awaitClient(clientId, time.Until(deadline), link.Option.Gone); !ok {
+			err = fmt.Errorf("the client %d is not connect", clientId)
+			return
+		}
 	}
 
 	// if the proxy type is local
@@ -187,7 +198,7 @@ func (s *Bridge) openLink(clientId int, link *conn.Link, taskID int) (target net
 	}
 
 	if node.suspended() {
-		if path, err = s.awaitPath(client, pick, linkOpenTimeout(link), link.Option.Gone); err != nil {
+		if path, err = s.awaitPath(client, pick, time.Until(deadline), link.Option.Gone); err != nil {
 			return nil, err
 		}
 	}
@@ -238,6 +249,45 @@ func (s *Bridge) awaitPath(client *Client, pick func() *Node, timeout time.Durat
 			return nil, coreapi.TunnelOffline()
 		case <-s.scope.Done():
 			return nil, coreapi.TunnelOffline()
+		}
+	}
+}
+
+// awaitClient waits, up to timeout, for client id to come online, when it is
+// an enabled client that dropped less than reconnectGrace ago. It polls: a client that is offline has no
+// change channel to sleep on. gone, which may be nil, ends the wait when the
+// connection waiting for it has left.
+func (s *Bridge) awaitClient(id int, timeout time.Duration, gone func() bool) (any, bool) {
+	if c, err := s.store.GetClient(id); err != nil || c == nil || !c.Status {
+		return nil, false
+	}
+	// Only a client that dropped lately may be on its way back: one offline
+	// for longer fails at once, as before.
+	v, ok := s.droppedAt.Load(id)
+	if !ok {
+		return nil, false
+	}
+	timeout = min(timeout, reconnectGrace-time.Since(v.(time.Time)))
+	if timeout <= 0 {
+		return nil, false
+	}
+	t := time.NewTimer(timeout)
+	defer t.Stop()
+	tick := time.NewTicker(sourceGonePoll)
+	defer tick.Stop()
+	for {
+		select {
+		case <-tick.C:
+			if v, ok := s.Client.Load(id); ok {
+				return v, true
+			}
+			if gone != nil && gone() {
+				return nil, false
+			}
+		case <-t.C:
+			return nil, false
+		case <-s.scope.Done():
+			return nil, false
 		}
 	}
 }

@@ -37,15 +37,15 @@ type gate struct {
 	entry *clientEntry // of the Handle Resolve saw
 }
 
-func (g *gate) Resolve(_ context.Context, handle []byte, src netip.AddrPort) ([]byte, error) {
+func (g *gate) Resolve(_ context.Context, handle []byte, src netip.AddrPort) (seal.Resolution, error) {
 	if e := g.a.table.lookup(handle); e != nil {
 		g.entry = e
-		return e.psk, nil
+		return seal.Resolution{PSK: e.psk}, nil
 	}
 	// Only carriers accepted before the handshake (HTTP heads) get here
 	// with a key no client has; decide reports the others.
 	g.a.authFailed(coreapi.AuthFailure{Source: src, Reason: "bad_key"})
-	return nil, errUnknownHandle
+	return seal.Resolution{}, errUnknownHandle
 }
 
 // Credential sends none: a client's Anchor trusts the psk0 proof (§3.3).

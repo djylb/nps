@@ -64,7 +64,7 @@ func main() {
 	flag.CommandLine.SortFlags = false
 	flag.CommandLine.SetInterspersed(true)
 	flag.CommandLine.AddGoFlagSet(goflag.CommandLine)
-	prepared, warnings := cliargs.Prepare(flag.CommandLine, os.Args[1:], cliargs.NPS, "service", "install", "uninstall", "start", "stop", "restart", "update", "update-force", "update-geo", "version")
+	prepared, warnings := cliargs.Prepare(flag.CommandLine, os.Args[1:], cliargs.NPS, "service", "install", "uninstall", "start", "stop", "restart", "update", "update-force", "update-geo", "geo", "version")
 	os.Args = append(os.Args[:1], prepared...)
 	argWarnings = warnings
 	flag.Parse()
@@ -145,36 +145,22 @@ func main() {
 		os.Exit(1)
 	}
 	cfg := servercfg.Current()
-	geoIPPath, geoSitePath := runenv.GetPath(cfg.App.GeoIPPath), runenv.GetPath(cfg.App.GeoSitePath)
+	geoIPPath, geoSitePath, asnPath := runenv.GetPath(cfg.App.GeoIPPath), runenv.GetPath(cfg.App.GeoSitePath), runenv.GetPath(cfg.App.ASNPath)
 	// before any access list is compiled
-	acl.SetGeoData(geoIPPath, geoSitePath)
+	acl.SetGeoData(geoIPPath, geoSitePath, asnPath)
 	acl.SetMaxRules(cfg.App.AclMaxRules)
 	server.ApplyLimits(cfg)
 	if err := server.ApplyUpdateMirrors(cfg); err != nil {
 		log.Warn("update mirrors ignored", "err", err)
 	}
-	if cmd == "update-geo" {
-		_ = logsetup.Apply(logsetup.Options{})
-		var name string
-		if len(args) > 1 {
-			name = args[1]
+	if cmd == "geo" || cmd == "update-geo" {
+		// The command prints each file's result; logs would repeat it.
+		_ = logsetup.Apply(logsetup.Options{Output: "off"})
+		sub := args[1:]
+		if cmd == "update-geo" {
+			sub = append([]string{"update"}, sub...)
 		}
-		files, err := install.PickGeoFiles(install.GeoFiles(geoIPPath, geoSitePath), name)
-		if err != nil {
-			log.Error("update geodata failed", "err", err)
-			os.Exit(1)
-		}
-		// UpdateGeoData reports each failed file as source_failed.
-		res, err := install.UpdateGeoData(files)
-		if err != nil {
-			os.Exit(1)
-		}
-		if len(res.Updated) == 0 {
-			fmt.Println("Geodata is up to date")
-		} else {
-			fmt.Println("Geodata updated; a running nps applies it within a minute")
-		}
-		return
+		os.Exit(runGeo(os.Stdout, install.GeoFiles(geoIPPath, geoSitePath, asnPath), sub))
 	}
 	if strings.TrimSpace(os.Getenv("GIN_MODE")) == "" {
 		gin.SetMode(gin.ReleaseMode)
@@ -284,7 +270,7 @@ func hasServiceArg(args []string) bool {
 // "service", which the service managers run, both start the server.
 func knownCommand(cmd string) bool {
 	switch cmd {
-	case "", "service", "install", "uninstall", "start", "stop", "restart", "update", "update-force", "update-geo", "version":
+	case "", "service", "install", "uninstall", "start", "stop", "restart", "update", "update-force", "update-geo", "geo", "version":
 		return true
 	}
 	return false
@@ -292,7 +278,7 @@ func knownCommand(cmd string) bool {
 
 func printUsage(cmd string) {
 	_, _ = fmt.Fprintf(os.Stderr, "unknown command %q\n\nUsage: %s [flags] [command]\n\nWithout a command nps runs in the foreground.\n\nCommands:\n", cmd, filepath.Base(os.Args[0]))
-	_, _ = fmt.Fprint(os.Stderr, "  install       install the system service\n  uninstall     remove the system service\n  start         start the system service\n  stop          stop the system service\n  restart       restart the system service\n  update        update nps to the latest release\n  update-force  update nps even if it is up to date\n  update-geo    update geoip and the geodata files present, or the one named geoip or geosite\n  version       show the version, as -version\n  service       run as a service, used by the service manager\n\nFlags:\n")
+	_, _ = fmt.Fprint(os.Stderr, "  install       install the system service\n  uninstall     remove the system service\n  start         start the system service\n  stop          stop the system service\n  restart       restart the system service\n  update        update nps to the latest release\n  update-force  update nps even if it is up to date\n  geo           show or update the data of geoip:, geosite: and asn: rules (nps geo help)\n  update-geo    same as geo update\n  version       show the version, as -version\n  service       run as a service, used by the service manager\n\nFlags:\n")
 	flag.PrintDefaults()
 }
 

@@ -208,7 +208,7 @@ func TestRefreshGeoDataTagsOwner(t *testing.T) {
 	if err := os.WriteFile(path, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	SetGeoData(path, "")
+	SetGeoData(path, "", "")
 	src, _ := CompileSource(ScopeUser, DenyFirst, []string{"geoip:cn"}, nil, "owner")
 	RefreshGeoData() // lists of other tests compiled with other files
 	if RefreshGeoData().Changed() {
@@ -258,11 +258,13 @@ func TestCompileSourceSplitsStoredLines(t *testing.T) {
 }
 
 func TestMissingGeoDataAllows(t *testing.T) {
-	old1, old2 := GeoFiles()
-	defer SetGeoData(old1, old2)
+	old1, old2, old3 := GeoFiles()
+	defer SetGeoData(old1, old2, old3)
 	for name, set := range map[string]func(){
-		"missing":        func() { SetGeoData(filepath.Join(t.TempDir(), "a.dat"), filepath.Join(t.TempDir(), "b.dat")) },
-		"not configured": func() { SetGeoData("", "") },
+		"missing": func() {
+			SetGeoData(filepath.Join(t.TempDir(), "a.dat"), filepath.Join(t.TempDir(), "b.dat"), filepath.Join(t.TempDir(), "c.csv"))
+		},
+		"not configured": func() { SetGeoData("", "", "") },
 	} {
 		set()
 		white, err := CompileSource(ScopeGlobal, DenyFirst, nil, []string{"geoip:cn", "10.0.0.1"}, nil)
@@ -285,5 +287,33 @@ func TestMissingGeoDataAllows(t *testing.T) {
 	white, _ := CompileSource(ScopeGlobal, DenyFirst, nil, []string{"10.0.0.1"}, nil)
 	if AllowsString("1.1.1.1:80", white, nil, nil) {
 		t.Error("plain whitelist allowed")
+	}
+}
+
+func TestASNRule(t *testing.T) {
+	old := geo.Files()
+	t.Cleanup(func() { geo.SetFiles(old) })
+	path := filepath.Join(t.TempDir(), "asn.csv")
+	csv := "1.1.1.0,1.1.1.255,13335,\"Cloudflare\"\n2606:4700::,2606:4700::ffff,13335,\"Cloudflare\"\n8.8.8.0,8.8.8.255,15169,\"Google\"\n"
+	if err := os.WriteFile(path, []byte(csv), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	SetGeoData("", "", path)
+	black, err := CompileSource(ScopeUser, DenyFirst, []string{"asn:AS13335"}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if AllowsString("1.1.1.1:80", black, nil, nil) || AllowsString("[2606:4700::1]:80", black, nil, nil) {
+		t.Error("blacklisted AS allowed")
+	}
+	if !AllowsString("8.8.8.8:80", black, nil, nil) {
+		t.Error("other AS denied")
+	}
+	white, err := CompileSource(ScopeUser, DenyFirst, nil, []string{"asn:!13335"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if AllowsString("1.1.1.1:80", white, nil, nil) || !AllowsString("8.8.8.8:80", white, nil, nil) {
+		t.Error("negated asn: whitelist")
 	}
 }

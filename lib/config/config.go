@@ -33,6 +33,9 @@ type CommonConfig struct {
 	NtpServer   string
 	// UpdateMirrors is the list of extra update download mirrors (update_mirrors).
 	UpdateMirrors string
+	// InstallID is the install_id setting of the process (installid.Configure):
+	// "" derives it automatically, "off" sends none.
+	InstallID string
 	// Role is the set of roles of the connection, as connprofile.NormalizeRole
 	// writes it (launch key role): empty means the roles follow from what
 	// is written for the connection.
@@ -137,6 +140,7 @@ func ParseUntrusted(raw string) (*Config, error) {
 var localKeys = map[string]bool{
 	"multi_account": true, "cert_file": true, "key_file": true,
 	"local_path": true, "strip_pre": true, "pprof_addr": true, "dns_server": true,
+	"install_id": true,
 }
 
 // checkUntrusted refuses a parsed configuration that serves or reads local
@@ -330,6 +334,8 @@ func dealCommon(s string) *CommonConfig {
 			c.NtpServer = item[1]
 		case "update_mirrors":
 			c.UpdateMirrors = item[1]
+		case "install_id":
+			c.InstallID = item[1]
 		case "ntp_interval":
 			c.NtpInterval = textutil.GetIntNoErrByStr(item[1])
 		case "rate_limit":

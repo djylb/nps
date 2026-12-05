@@ -50,7 +50,10 @@ type DialConfig struct {
 	Key        *ecdh.PrivateKey // nil: the key seal generates once per process
 	Agent      string
 	Label      string
-	Timeout    time.Duration
+	// InstallID is the client's install ID for this server account, sent in
+	// Hello for the server to show; "" sends none.
+	InstallID string
+	Timeout   time.Duration
 	// Dial connects to the server, keeping -proxy and -local_ip; nil dials
 	// directly.
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
@@ -496,7 +499,7 @@ func (d *Dialer) establish(ctx context.Context, ca carrier, mode zmux.RecordMode
 		pin = &id
 	}
 	visitorOnly := d.visitorOnly.Load()
-	hello := clientHello(d.cfg.Agent, d.cfg.Label, localIP(ca.pipe), d.cfg.CanUpdate, visitorOnly)
+	hello := clientHello(d.cfg.Agent, d.cfg.Label, localIP(ca.pipe), d.cfg.InstallID, d.cfg.CanUpdate, visitorOnly)
 	shape := d.plan()
 	gate := raceGateOf(ctx)
 	var held atomic.Bool

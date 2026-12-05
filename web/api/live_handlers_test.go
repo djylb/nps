@@ -138,7 +138,7 @@ type liveRuntime struct{ webservice.Runtime }
 func (liveRuntime) ClientConnected(int) bool         { return true }
 func (liveRuntime) ClientLink(int) *model.ClientLink { return &model.ClientLink{Pipes: "tls"} }
 func (liveRuntime) RefreshClientState(c *model.Client) {
-	c.Version, c.Mode, c.Addr, c.LocalAddr, c.CanUpdate = "0.35.7", "wss", "203.0.113.7", "10.0.0.2", true
+	c.Version, c.Mode, c.Addr, c.LocalAddr, c.InstallID, c.CanUpdate = "0.35.7", "wss", "203.0.113.7", "10.0.0.2", "0b8f2c1e-5d3a-4c7b-9e21-6f4a8d0c3b57", true
 }
 
 // A reconnect changes the version, carrier and addresses of a client; the
@@ -149,13 +149,13 @@ func TestLiveStatusClientConnectionFields(t *testing.T) {
 		Clients: liveClients{clients: map[int]*model.Client{1: client}},
 		Index:   liveIndex{tunnels: map[int]*model.Tunnel{10: {Id: 10, Client: client, Flow: client.Flow}}}}}
 	c := &liveContext{actor: AdminActorWithFallback("admin", "admin"), values: map[string]string{"resource": "client",
-		"items": `[{"id":1,"fields":["Version","CanUpdate","Mode","Addr","LocalAddr"]}]`}}
+		"items": `[{"id":1,"fields":["Version","CanUpdate","Mode","Addr","LocalAddr","InstallID"]}]`}}
 	app.LiveStatus(c)
 	if c.status != 200 {
 		t.Fatalf("status %d: %+v", c.status, c.response)
 	}
 	row := c.response.(map[string]any)["rows"].([]map[string]any)[0]
-	if row["Version"] != "0.35.7" || row["CanUpdate"] != true || row["Mode"] != "wss" || row["Addr"] != "203.0.113.7" || row["LocalAddr"] != "10.0.0.2" {
+	if row["Version"] != "0.35.7" || row["CanUpdate"] != true || row["Mode"] != "wss" || row["Addr"] != "203.0.113.7" || row["LocalAddr"] != "10.0.0.2" || row["InstallID"] != "0b8f2c1e-5d3a-4c7b-9e21-6f4a8d0c3b57" {
 		t.Fatalf("connection fields: %+v", row)
 	}
 	c = &liveContext{actor: AdminActorWithFallback("admin", "admin"), values: map[string]string{"resource": "tunnel", "items": `[{"id":10,"fields":["Mode"]}]`}}

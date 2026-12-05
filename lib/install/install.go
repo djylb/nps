@@ -61,11 +61,11 @@ func installFile(src, target string) error {
 		return nil
 	}
 	ctx := context.Background()
-	staged, err := selfupdate.JournalFor(target).Stage(ctx, target)
+	staged, err := selfupdate.JournalFor(target).Stage(ctx, selfupdate.ReplaceOptions{Version: version.VERSION}, target)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = staged.Abort(ctx) }()
+	defer func() { _ = staged.Abort(ctx, "copy") }()
 	in, err := os.Open(src)
 	if err != nil {
 		return err
@@ -85,7 +85,7 @@ func installFile(src, target string) error {
 	if err != nil {
 		return err
 	}
-	return staged.Replace(ctx, selfupdate.ReplaceOptions{Version: version.VERSION})
+	return staged.Replace(ctx)
 }
 
 func currentExecutable() (string, error) {

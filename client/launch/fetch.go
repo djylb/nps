@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/djylb/nps/lib/install"
+	"github.com/djylb/nps/lib/installid"
 	"github.com/djylb/slogx"
 )
 
@@ -37,6 +39,7 @@ var httpClient = &http.Client{
 		if via[0].URL.Scheme == "https" && !strings.EqualFold(req.URL.Scheme, "https") {
 			return errors.New("redirect from https to http")
 		}
+		setInstallID(req)
 		return nil
 	},
 }
@@ -49,7 +52,10 @@ func fetch(ctx context.Context, rawURL string) (string, error) {
 	if !strings.EqualFold(req.URL.Scheme, "https") {
 		log.Warn("launch payload over plain http", "detail", "anyone on the path can read or replace it")
 	}
-	req.Header.Set("User-Agent", "npc-launch")
+	// Nothing else about the machine is sent: no hostname, OS version or
+	// launch mode.
+	req.Header.Set("User-Agent", install.LaunchUserAgent())
+	setInstallID(req)
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		if ue, ok := errors.AsType[*url.Error](err); ok {
@@ -69,6 +75,33 @@ func fetch(ctx context.Context, rawURL string) (string, error) {
 		return "", &RemoteError{Err: err}
 	}
 	return body, nil
+}
+
+// installIDHeader carries the install ID derived for the request's origin.
+const installIDHeader = "X-NPC-Install-ID"
+
+// setInstallID sets the install ID of req's origin, so that each site gets
+// its own and a redirect never carries the previous origin's ID.
+func setInstallID(req *http.Request) {
+	req.Header.Del(installIDHeader)
+	if id := installid.Derive("launch:" + origin(req.URL)); id != "" {
+		req.Header.Set(installIDHeader, id)
+	}
+}
+
+// origin is the lowercase scheme://host[:port] of u, default ports left out.
+func origin(u *url.URL) string {
+	scheme, host, port := strings.ToLower(u.Scheme), strings.ToLower(u.Hostname()), u.Port()
+	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
+		port = ""
+	}
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	if port != "" {
+		host += ":" + port
+	}
+	return scheme + "://" + host
 }
 
 func readLimited(r io.Reader) (string, error) {

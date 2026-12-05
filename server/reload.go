@@ -101,7 +101,7 @@ func (s *Server) builtinAppliers() []servercfg.Applier {
 		{Name: "timezone", Settings: []string{"timezone"}, Apply: restart},
 		{Name: "dns", Settings: []string{"dns_server"}, Apply: restart},
 		{Name: "pprof", Settings: []string{"pprof_ip", "pprof_port"}, Apply: restart},
-		{Name: "access lists", Settings: []string{"geoip_path", "geosite_path", "acl_max_rules"}, Apply: restart},
+		{Name: "access lists", Settings: []string{"geoip_path", "geosite_path", "asn_path", "acl_max_rules"}, Apply: restart},
 		{Name: "limits", Settings: []string{"flow_limit_type", "client_history_limit"}, Apply: func(_, cur *servercfg.Snapshot) error {
 			ApplyLimits(cur)
 			return nil

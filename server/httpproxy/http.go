@@ -286,9 +286,23 @@ func (s *HttpServer) newReverseProxy(p *hostPlan) *httputil.ReverseProxy {
 				}
 				return
 			}
+			if s.ResponseHeaderTimeout > 0 && isResponseTimeout(err) {
+				proxyLog.Info("backend response timed out", "route", p.host.Host, "host", p.host.Id, "method", req.Method, "path", req.URL.Path,
+					"timeout", s.ResponseHeaderTimeout, "hint", "raise http_proxy_response_timeout, 0 waits without limit")
+				s.writeErrorPage(rw, http.StatusGatewayTimeout, s.ErrorContent)
+				return
+			}
 			s.writeErrorPage(rw, http.StatusBadGateway, s.ErrorContent)
 		},
 	}
+}
+
+// isResponseTimeout reports whether err is the backend not sending its
+// response header within ResponseHeaderTimeout.
+func isResponseTimeout(err error) bool {
+	// net/http has no error value for it, only this text.
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout() && strings.Contains(err.Error(), "timeout awaiting response headers")
 }
 
 // addVary adds name to the Vary header of h unless it is listed already,

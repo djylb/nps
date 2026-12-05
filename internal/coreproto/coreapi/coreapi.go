@@ -185,6 +185,9 @@ type Session interface {
 	// LocalAddr is the IP address npc says it dials from; "" when it does
 	// not say.
 	LocalAddr() string
+	// InstallID is npc's install ID for this server account, a lowercase
+	// UUID string; "" when it does not say. Shown, never trusted.
+	InstallID() string
 	// Record is the session's record mode, "sealed", "bound" or "trusted"
 	// (§3.2).
 	Record() string

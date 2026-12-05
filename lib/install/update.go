@@ -254,9 +254,9 @@ func Update(ctx context.Context, bin, service string, o UpdateOptions) (_ *Updat
 		}
 	}
 	if o.Pending {
-		err = u.Apply(ctx, c)
+		err = u.Apply(ctx, c, selfupdate.Operation{})
 	} else {
-		err = u.Install(ctx, c)
+		err = u.Install(ctx, c, selfupdate.Operation{})
 	}
 	if err != nil {
 		if errors.Is(err, fs.ErrPermission) {

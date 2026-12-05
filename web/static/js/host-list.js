@@ -25,6 +25,10 @@
     var inheritCache = {};        // host -> promise of inherited entries, dropped on each load
     var fetchQueue = [], fetchActive = 0;
     var openDetail = {};          // row id -> details shown
+    var fullDetail = {};          // row id -> every setting shown, not only the non-default ones
+    var filters = {client: '', status: '', state: ''};   // quick filters beside the search
+    var live = null;              // the live refresh of the speeds and states
+    var loadSerial = 0;           // counts loads: a live reply from before one is dropped
     var openReach = {};           // wildcard host -> list of reached domains shown
     var focusAfter = null;        // {id, part} to focus after a redraw
 
@@ -109,6 +113,7 @@
         var data = {offset: 0, limit: 0, sort: 'route', order: 'asc', search: ''};
         if (cfg.clientScoped) data.client_id = cfg.clientId;
         $cards.attr('aria-busy', 'true');
+        loadSerial++;
         return $.post(cfg.base + '/index/hostlist', data, null, 'json').done(function (res) {
             all = (res && res.rows) || [];
             byId = {};
@@ -123,6 +128,7 @@
             inheritCache = {};
             Object.keys(selected).forEach(function (id) { if (!byId[id]) delete selected[id]; });
             if (!keepPage) page = 1;
+            drawClientFilter();
             render();
         }).fail(function () {
             $cards.html('<p class="hl-empty text-danger" langtag="word-loadfail"></p>');
@@ -137,17 +143,44 @@
         });
     }
 
-    // visibleGroups: a host that matches keeps all its entries, otherwise
-    // only the matching entries are shown.
+    function filtersActive() { return !!(filters.client || filters.status || filters.state); }
+    function passes(r) {
+        if (filters.client && String(r.Client && r.Client.Id) !== filters.client) return false;
+        var online = !!(r.Client && r.Client.IsConnect);
+        if (filters.status && (filters.status === 'online') !== online) return false;
+        if (filters.state && (filters.state === 'enabled') !== !r.IsClose) return false;
+        return true;
+    }
+
+    // visibleGroups: the entries that pass the filters; a host that matches
+    // the search keeps all of those, otherwise only the matching ones.
     function visibleGroups() {
-        var q = query.trim().toLowerCase();
-        if (!q) return groups.map(function (g) { return {group: g, rows: g.rows}; });
-        var out = [];
+        var q = query.trim().toLowerCase(), out = [];
         groups.forEach(function (g) {
-            var rows = g.host.indexOf(q) >= 0 ? g.rows : g.rows.filter(function (r) { return matches(r, q); });
+            var rows = filtersActive() ? g.rows.filter(passes) : g.rows;
+            if (q && g.host.indexOf(q) < 0) rows = rows.filter(function (r) { return matches(r, q); });
             if (rows.length) out.push({group: g, rows: rows});
         });
         return out;
+    }
+
+    // drawClientFilter lists the clients that own an entry; a client that is
+    // gone from the data drops out of the filter.
+    function drawClientFilter() {
+        var seen = {}, opts = [];
+        all.forEach(function (r) {
+            var c = r.Client;
+            if (!c || seen[c.Id]) return;
+            seen[c.Id] = true;
+            opts.push({id: String(c.Id), text: '#' + c.Id + (c.Remark ? ' ' + c.Remark : '')});
+        });
+        if (filters.client && !seen[filters.client]) filters.client = '';
+        var sel = $('#hlFilterClient');
+        sel.html('<option value="" langtag="info-filterclient"></option>' + opts.map(function (o) {
+            return '<option value="' + esc(o.id) + '">' + esc(o.text) + '</option>';
+        }).join('')).val(filters.client).prop('hidden', cfg.clientScoped || opts.length < 2);
+        lang('#hlFilterClient');
+        drawFilterState();
     }
 
     /* ---------- drawing ---------- */
@@ -186,7 +219,7 @@
         return g.rows.filter(function (r) { return r.location_kind === 'regex'; });
     }
     function canDrag(g) {
-        return !cfg.clientScoped && !query.trim() && regexPeers(g).length > 1;
+        return !cfg.clientScoped && !query.trim() && !filtersActive() && regexPeers(g).length > 1;
     }
 
     // reach is the subtree entries of a wildcard host and the distinct
@@ -215,55 +248,84 @@
         }).join('') + '</ol></div>';
     }
 
+    // hostName is the name of a host, a link to the site unless it is a wildcard.
+    function hostName(g, schemes) {
+        if (g.host.charAt(0) === '*') return '<span class="hl-host">' + esc(g.name) + '</span>';
+        return '<a class="hl-host" href="' + esc(hostURL({Host: g.name, Scheme: schemes.length === 1 ? schemes[0] : 'all', Location: '/'})) + '" target="_blank" rel="noopener">' + esc(g.name) + '</a>';
+    }
+    // schemeChips names the schemes a host is limited to; "all" says nothing.
+    function schemeChips(schemes) {
+        return schemes.filter(function (s) { return s !== 'all'; }).map(function (s) { return '<span class="hl-chip"><span langtag="word-' + esc(s) + '"></span></span>'; }).join('');
+    }
+
+    // card draws a host: a header (name, chips, actions) and a row for each
+    // route. A host with one route is compact: the route sits right under
+    // the name, with no divider.
     function card(g, rows) {
         var schemes = [];
         g.rows.forEach(function (r) { if (schemes.indexOf(r.Scheme) < 0) schemes.push(r.Scheme); });
         var rc = reach(g);
-        var wild = g.host.charAt(0) === '*';
+        var compact = g.rows.length === 1 && !rc.rows.length;
+        var attrs = ' data-host="' + esc(g.host) + '" aria-label="' + esc(g.name) + '"';
         var reachId = 'hl-reach-' + g.host.replace(/[^a-z0-9]/g, '_');
         var drag = canDrag(g);
-        var html = '<section class="hl-card" data-host="' + esc(g.host) + '" aria-label="' + esc(g.name) + '">'
-            + '<header class="hl-card-head"><div class="hl-card-title">'
-            + (wild ? '<span class="hl-host">' + esc(g.name) + '</span>'
-                : '<a class="hl-host" href="' + esc(hostURL({Host: g.name, Scheme: schemes.length === 1 ? schemes[0] : 'all', Location: '/'})) + '" target="_blank" rel="noopener">' + esc(g.name) + '</a>')
-            + schemes.map(function (s) { return '<span class="hl-chip"><span langtag="word-' + esc(s) + '"></span></span>'; }).join('')
+        return '<section class="hl-card' + (compact ? ' hl-card-single' : '') + '"' + attrs + '>'
+            + '<header class="hl-card-head"><div class="hl-card-title">' + hostName(g, schemes) + schemeChips(schemes)
             + (rc.rows.length ? '<button type="button" class="hl-chip hl-chip-accent hl-chip-btn hl-reach-toggle" data-host="' + esc(g.host) + '" aria-expanded="' + !!openReach[g.host] + '" aria-controls="' + esc(reachId) + '"><i class="fa fa-sitemap" aria-hidden="true"></i>' + tpl('info-appliesto', {n: rc.hosts.length}) + '</button>' : '')
             + '<span class="hl-inh-chips" data-host="' + esc(g.host) + '"></span>'
             + '</div><div class="hl-card-actions">'
-            + '<a class="nps-btn nps-btn-small" href="' + esc(cfg.addURL + '&host=' + encodeURIComponent(g.name)) + '"><i class="fa fa-plus" aria-hidden="true"></i><span langtag="word-addroute"></span></a>'
-            + '<button type="button" class="nps-btn nps-btn-small hl-test-host" data-host="' + esc(g.name) + '"><i class="fa fa-crosshairs" aria-hidden="true"></i><span langtag="word-hittestrun"></span></button>'
+            + '<a class="hl-act" href="' + esc(cfg.addURL + '&host=' + encodeURIComponent(g.name)) + '" langtitle="word-addroute"><i class="fa fa-plus" aria-hidden="true"></i><span class="sr-only" langtag="word-addroute"></span></a>'
+            + '<button type="button" class="hl-act hl-test-host" data-host="' + esc(g.name) + '" langtitle="word-hittestrun"><i class="fa fa-crosshairs" aria-hidden="true"></i><span class="sr-only" langtag="word-hittestrun"></span></button>'
             + '</div></header><ol class="hl-rows">'
-            + rows.map(function (r) { return row(g, r, drag); }).join('')
+            + rows.map(function (r) { return row(g, r, drag, compact); }).join('')
             + '</ol>' + (rc.rows.length && openReach[g.host] ? reachPanel(g, rc) : '')
             + '<div class="hl-inherited" data-host="' + esc(g.host) + '"></div></section>';
-        return html;
     }
 
-    function row(g, r, drag) {
+    // speedOf is what an entry carries now, up and down.
+    function speedOf(r) { return (Number(r.UploadRate) || 0) + (Number(r.DownloadRate) || 0); }
+
+    // liveStats is the fixed-width column of the live speed and connections
+    // (data-hl values are patched in place); idle shows a faint dash.
+    function isIdle(r) { return !speedOf(r) && !(Number(r.NowConn) || 0); }
+    function liveStats(r) {
+        return '<span class="hl-stats' + (isIdle(r) ? ' hl-idle' : '') + '">'
+            + '<span class="hl-live" data-hl="speed" langtitle="word-speed"><i class="fa fa-exchange-alt fa-rotate-90" aria-hidden="true"></i><span class="v">' + changeunit(speedOf(r)) + '/s</span></span>'
+            + '<span class="hl-live" data-hl="conn" langtitle="word-nowconn"><i class="fa fa-plug" aria-hidden="true"></i><span class="v">' + esc(r.NowConn || 0) + '</span></span>'
+            + '<span class="hl-stats-none" aria-hidden="true">—</span></span>';
+    }
+
+    // row draws one entry; the rank shows only for a host with several.
+    // compact: the only route of its host, its meta shares the route line.
+    function row(g, r, drag, compact) {
         var peers = regexPeers(g), at = peers.indexOf(r);
         var regex = r.location_kind === 'regex';
         var on = !r.IsClose;
         var client = r.Client || {};
+        var multi = g.rows.length > 1;
         var meta = [];
         if (r.PathTemplate) meta.push('<span><span langtag="word-pathrewrite"></span> <code>' + esc(r.PathTemplate) + '</code></span>');
         if (regex && r.Priority) meta.push('<span><span langtag="word-priority"></span> ' + esc(r.Priority) + '</span>');
         if (r.Remark) meta.push('<span>' + esc(r.Remark) + '</span>');
-        if (!cfg.clientScoped) meta.push('<span><span class="hl-dot' + (client.IsConnect ? ' hl-dot-on' : '') + '" aria-hidden="true"></span>'
-            + '<span class="sr-only" langtag="word-' + (client.IsConnect ? 'online' : 'offline') + '"></span>#' + esc(client.Id) + (client.Remark ? ' ' + esc(client.Remark) : '') + '</span>');
-        else if (!client.IsConnect) meta.push('<span><span class="hl-dot" aria-hidden="true"></span><span langtag="word-offline"></span></span>');
-        var cls = 'hl-row' + (on ? '' : ' hl-off') + (selected[r.Id] ? ' hl-selected' : '');
-        return '<li class="' + cls + '" data-id="' + r.Id + '" tabindex="-1">'
+        meta.push('<span class="hl-client"><span class="hl-dot' + (client.IsConnect ? ' hl-dot-on' : '') + '" aria-hidden="true"></span>'
+            + '<span class="hl-ontext sr-only" langtag="word-online"></span>'
+            + (cfg.clientScoped ? '' : '#' + esc(client.Id) + (client.Remark ? ' ' + esc(client.Remark) : ''))
+            + '<span class="hl-offtext" langtag="word-offline"></span></span>');
+        var cls = 'hl-row' + (on ? '' : ' hl-off') + (client.IsConnect ? '' : ' hl-offline') + (selected[r.Id] ? ' hl-selected' : '')
+            + (compact ? ' hl-row-single' : '') + (multi ? '' : ' hl-nolead');
+        return '<li class="' + cls + '" data-id="' + r.Id + '" tabindex="0">'
             + (selecting ? '<label class="hl-check"><input type="checkbox" data-select="' + r.Id + '"' + (selected[r.Id] ? ' checked' : '') + '><span class="sr-only">#' + r.Id + '</span></label>' : '')
-            + '<span class="hl-lead">' + (regex && drag && !selecting ? '<button type="button" class="hl-grip" data-focus="grip" langtitle="word-movgrip"><i class="fa fa-grip-vertical" aria-hidden="true"></i><span class="sr-only" langtag="word-movgrip"></span></button>' : '')
-            + '<span class="hl-rank" aria-hidden="true">' + esc(r.effective_rank || '') + '</span></span>'
+            + (multi ? '<span class="hl-lead">' + (regex && drag && !selecting ? '<button type="button" class="hl-grip" data-focus="grip" langtitle="word-movgrip"><i class="fa fa-grip-vertical" aria-hidden="true"></i><span class="sr-only" langtag="word-movgrip"></span></button>' : '')
+                + '<span class="hl-rank" aria-hidden="true">' + esc(r.effective_rank || '') + '</span></span>' : '')
             + '<div class="hl-main"><div class="hl-route">' + kindChip(r.location_kind, r.Location)
             + '<code class="hl-path">' + esc(pathOf(r.Location)) + '</code>'
             + '<span class="hl-arrow" aria-hidden="true">→</span><code class="hl-target">' + esc(r.Target && r.Target.TargetStr) + '</code></div>'
-            + (meta.length ? '<div class="hl-meta">' + meta.join('<span aria-hidden="true">·</span>') + '</div>' : '')
+            + '<div class="hl-meta">' + meta.join('<span aria-hidden="true">·</span>') + '</div>'
             + warnLines(r.route_warnings)
-            + (openDetail[r.Id] ? detailGrid(detail(r)) : '')
-            + '</div><div class="hl-ctrl">'
+            + '<div class="hl-detail-wrap">' + (openDetail[r.Id] ? detailBlock(r) : '') + '</div>'
+            + '</div><div class="hl-ctrl">' + liveStats(r)
             + npsList.switchHtml(on, {'data-toggle': r.Id})
+            + '<a class="nps-btn nps-btn-icon hl-edit" href="' + cfg.base + '/index/edithost?id=' + r.Id + '" langtitle="word-edit"><i class="fa fa-edit" aria-hidden="true"></i><span class="sr-only" langtag="word-edit"></span></a>'
             + '<button type="button" class="nps-btn nps-btn-icon hl-more" data-focus="more" aria-haspopup="menu" aria-expanded="false" data-menu="' + r.Id + '" langtitle="word-more"><i class="fa fa-ellipsis-h" aria-hidden="true"></i><span class="sr-only" langtag="word-more"></span></button>'
             + '</div>' + (regex ? '<span hidden data-up="' + (at > 0 ? 1 : 0) + '" data-down="' + (at >= 0 && at < peers.length - 1 || cfg.clientScoped ? 1 : 0) + '"></span>' : '')
             + '</li>';
@@ -274,42 +336,132 @@
     var item = detailItem;
     function yesNo(v) { return '<span langtag="word-' + v + '"></span>'; }
     function limitText(v) { v = Number(v) || 0; return v ? v + ' KB/s' : '<span langtag="word-unlimitedrate"></span>'; }
+    function timeSet(v) { return !!v && String(v).indexOf('0001-01-01') !== 0; }
+    // liveVal marks a detail value the live refresh patches in place
+    function liveVal(key, html) { return '<span data-hl="' + key + '">' + html + '</span>'; }
 
-    function detail(r) {
+    // detail is the sections of an entry: the usage and the settings that
+    // differ from the default, or with full every setting.
+    function detail(r, full) {
         var f = r.Flow || {}, c = (r.Client && r.Client.Cnf) || {}, tg = r.Target || {};
-        var usage = item('word-speed', changeunit((Number(r.UploadRate) || 0) + (Number(r.DownloadRate) || 0)) + '/s')
-            + item('word-inletflow', changeunit(f.InletFlow))
-            + item('word-exportflow', changeunit(f.ExportFlow))
-            + item('word-actualflow', changeunit(actualFlow(f)))
-            + item('word-flowlimit', f.FlowLimit ? f.FlowLimit + ' MB' : '<span langtag="word-false"></span>')
-            + (f.FlowLimit ? item('word-flowremain', changeunit(flowRemain(f))) : '')
-            + item('word-timelimit', timeLimitText(f.TimeLimit))
-            + item('word-maxconnections', esc(Number(r.MaxConn) || 0))
-            + item('word-nowconn', esc(r.NowConn || 0))
-            + item('word-uploadlimit', limitText(r.UploadLimit))
-            + item('word-downloadlimit', limitText(r.DownloadLimit));
-        var transport = item('word-crypt', '<span langtag="word-' + c.Crypt + '"></span>')
-            + item('word-compress', '<span langtag="word-' + c.Compress + '"></span>')
-            + item('word-proxytolocal', '<span langtag="word-' + (tg.LocalProxy ? 'yes' : 'no') + '"></span>')
-            + item('word-proxyprotocoltitle', '<span langtag="word-' + 'proxyprotocolv' + esc(tg.ProxyProtocol) + '"></span>')
-            + item('word-targettype', (r.TargetIsHttps ? 'HTTPS' : 'HTTP'));
-        var tls = item('word-autohttps', yesNo(r.AutoHttps))
-            + item('word-httpsjustproxytitle', yesNo(r.HttpsJustProxy))
-            + item('word-tlsoffloadtitle', yesNo(r.TlsOffload))
-            + item('word-autossl', yesNo(r.AutoSSL));
-        var routing = item('word-autocors', yesNo(r.AutoCORS))
-            + item('word-compatmode', yesNo(r.CompatMode))
+        var actual = r.ActualFlow != null ? r.ActualFlow : actualFlow(f), remain = r.FlowRemain != null ? r.FlowRemain : flowRemain(f);
+        var usage = item('word-speed', liveVal('speed', changeunit(speedOf(r)) + '/s'))
+            + item('word-inletflow', liveVal('inlet', changeunit(f.InletFlow)))
+            + item('word-exportflow', liveVal('export', changeunit(f.ExportFlow)))
+            + item('word-actualflow', liveVal('actual', changeunit(actual)))
+            + (full || f.FlowLimit ? item('word-flowlimit', f.FlowLimit ? f.FlowLimit + ' MB' : '<span langtag="word-false"></span>') : '')
+            + (f.FlowLimit ? item('word-flowremain', liveVal('remain', changeunit(remain))) : '')
+            + (full || timeSet(f.TimeLimit) ? item('word-timelimit', timeLimitText(f.TimeLimit)) : '')
+            + (full || r.MaxConn > 0 ? item('word-maxconnections', esc(Number(r.MaxConn) || 0)) : '')
+            + item('word-nowconn', liveVal('conn', esc(r.NowConn || 0)))
+            + (full || r.UploadLimit > 0 ? item('word-uploadlimit', limitText(r.UploadLimit)) : '')
+            + (full || r.DownloadLimit > 0 ? item('word-downloadlimit', limitText(r.DownloadLimit)) : '');
+        var transport = (full || c.Crypt ? item('word-crypt', '<span langtag="word-' + c.Crypt + '"></span>') : '')
+            + (full || c.Compress ? item('word-compress', '<span langtag="word-' + c.Compress + '"></span>') : '')
+            + (full || tg.LocalProxy ? item('word-proxytolocal', '<span langtag="word-' + (tg.LocalProxy ? 'yes' : 'no') + '"></span>') : '')
+            + (full || tg.ProxyProtocol > 0 ? item('word-proxyprotocoltitle', '<span langtag="word-' + 'proxyprotocolv' + esc(tg.ProxyProtocol) + '"></span>') : '')
+            + (full || r.TargetIsHttps ? item('word-targettype', (r.TargetIsHttps ? 'HTTPS' : 'HTTP')) : '');
+        var tls = (full || r.AutoHttps ? item('word-autohttps', yesNo(r.AutoHttps)) : '')
+            + (full || r.HttpsJustProxy ? item('word-httpsjustproxytitle', yesNo(r.HttpsJustProxy)) : '')
+            + (full || r.TlsOffload ? item('word-tlsoffloadtitle', yesNo(r.TlsOffload)) : '')
+            + (full || r.AutoSSL ? item('word-autossl', yesNo(r.AutoSSL)) : '');
+        var routing = (full || r.AutoCORS ? item('word-autocors', yesNo(r.AutoCORS)) : '')
+            + (full || r.CompatMode ? item('word-compatmode', yesNo(r.CompatMode)) : '')
             + (r.HostChange ? item('word-requesthost', '<code>' + esc(r.HostChange) + '</code>') : '')
             + (r.HeaderChange ? item('word-requestheader', '<code class="hl-pre">' + esc(r.HeaderChange) + '</code>') : '')
             + (r.RespHeaderChange ? item('word-responseheader', '<code class="hl-pre">' + esc(r.RespHeaderChange) + '</code>') : '')
             + (r.RedirectURL ? item('word-redirecturl', '<code>' + esc(r.RedirectURL) + '</code>') : '');
-        var access = accessListDetail(r)
+        var lists = (r.BlackIpList || []).length || (r.WhiteIpList || []).length;
+        var access = (full || lists ? accessListDetail(r) : (r.RegisteredOnly ? item('word-registeredonly', yesNo('yes')) : ''))
             + (c.U || c.P ? item('word-basicusername', esc(c.U)) + item('word-basicpassword', esc(c.P)) : '')
             + (r.UserAuth && r.UserAuth.Content ? item('word-auth', '<code class="hl-pre">' + esc(r.UserAuth.Content) + '</code>') : '');
         var sec = detailSection;
         return '<p class="hl-muted">ID ' + r.Id + (r.Client ? ' · <span langtag="word-clientid"></span> ' + esc(r.Client.Id) + ' · <code>' + esc(r.Client.VerifyKey) + '</code>' : '') + '</p>'
             + sec('section-limits', usage) + sec('section-transport', transport) + sec('section-tls', tls)
             + sec('section-routing', routing) + sec('section-access', access);
+    }
+
+    // detailBlock is the open details with the link to the other view, when
+    // that view shows more or less.
+    function detailBlock(r) {
+        var full = !!fullDetail[r.Id], shown = detail(r, full);
+        var link = shown !== detail(r, !full)
+            ? '<button type="button" class="hl-link hl-detail-toggle" data-id="' + r.Id + '"><span langtag="' + (full ? 'word-detailsless' : 'word-detailsall') + '"></span></button>' : '';
+        return detailGrid(shown) + link;
+    }
+    // ownRow is the row of an entry in its own host, not an inherited copy.
+    function ownRow(id) { return $cards.find('.hl-row[data-id="' + id + '"]').not('.hl-inh-row'); }
+    // drawDetail redraws the details of one row, nothing else.
+    function drawDetail(id) {
+        var li = ownRow(id), r = byId[id];
+        if (!li.length || !r) return;
+        li.find('.hl-detail-wrap').html(openDetail[id] ? detailBlock(r) : '');
+        lang('#hlCards .hl-row[data-id="' + id + '"]');
+    }
+    function toggleDetail(id) {
+        if (openDetail[id]) delete openDetail[id]; else openDetail[id] = true;
+        drawDetail(id);
+        if (openDetail[id] && live) live.now();
+    }
+
+    /* ---------- live status ---------- */
+
+    var LIVE_FIELDS = ['UploadRate', 'DownloadRate', 'NowConn', 'Client.IsConnect', 'IsClose', 'Flow.InletFlow', 'Flow.ExportFlow', 'ActualFlow', 'FlowRemain'];
+
+    // setLive puts text into the values marked key of li, when it differs
+    function setLive(li, key, text) {
+        li.find('[data-hl="' + key + '"]').each(function () {
+            var el = this.querySelector('.v') || this;
+            if (el.textContent !== text) el.textContent = text;
+        });
+    }
+    // patchRow brings the drawn row of r up to date without drawing it again
+    function patchRow(r, changed) {
+        var li = ownRow(r.Id);
+        if (!li.length) return;
+        var online = !!(r.Client && r.Client.IsConnect), f = r.Flow || {};
+        li.toggleClass('hl-offline', !online);
+        li.find('.hl-dot').toggleClass('hl-dot-on', online);
+        if (changed.IsClose) {
+            li.toggleClass('hl-off', !!r.IsClose);
+            li.find('.nps-switch').replaceWith(npsList.switchHtml(!r.IsClose, {'data-toggle': r.Id}));
+            lang('#hlCards .hl-row[data-id="' + r.Id + '"] .hl-ctrl');
+        }
+        setLive(li, 'speed', changeunit(speedOf(r)) + '/s');
+        setLive(li, 'conn', String(r.NowConn || 0));
+        li.find('.hl-stats').toggleClass('hl-idle', isIdle(r));
+        if (openDetail[r.Id]) {
+            setLive(li, 'inlet', changeunit(f.InletFlow));
+            setLive(li, 'export', changeunit(f.ExportFlow));
+            setLive(li, 'actual', changeunit(r.ActualFlow != null ? r.ActualFlow : actualFlow(f)));
+            setLive(li, 'remain', changeunit(r.FlowRemain != null ? r.FlowRemain : flowRemain(f)));
+        }
+    }
+    // liveTask asks for the values of the drawn entries; not while a move or
+    // a menu is open.
+    function liveTask(eligible) {
+        if (busy || $cards.hasClass('hl-busy') || $('.nps-menu').length) return null;
+        var items = [];
+        $cards.find('.hl-row[data-id]').not('.hl-inh-row').each(function () {
+            items.push({id: Number(this.getAttribute('data-id')), fields: LIVE_FIELDS});
+        });
+        if (!items.length) return null;
+        var serial = loadSerial;
+        return $.ajax({type: 'POST', url: cfg.base + '/live/status', dataType: 'json', timeout: 10000,
+            data: {resource: 'host', items: JSON.stringify(items.slice(0, 500))}
+        }).done(function (res) {
+            if (!eligible() || serial !== loadSerial || !res || !Array.isArray(res.rows)) return;
+            res.rows.forEach(function (patch) {
+                var r = byId[patch.Id], changed = {};
+                if (!r) return;
+                Object.keys(patch).forEach(function (k) {
+                    if (k === 'Id') return;
+                    if (JSON.stringify(npsLivePath(r, k)) !== JSON.stringify(patch[k])) changed[k] = true;
+                    npsLiveAssign(r, k, patch[k]);
+                });
+                if (Object.keys(changed).length) patchRow(r, changed);
+            });
+        });
     }
 
     /* ---------- inherited entries ---------- */
@@ -550,7 +702,6 @@
         if (!r) return;
         var can = $(button.closest('.hl-row')).children('[data-up]');
         npsList.menu.open(button, [
-            {icon: 'fa-edit', label: 'word-edit', href: cfg.base + '/index/edithost?id=' + id},
             {icon: 'fa-info-circle', label: 'word-details', act: 'detail'},
             r.Host.charAt(0) !== '*' && {icon: 'fa-external-link-alt', label: 'word-opensite', href: hostURL(r), blank: true},
             '-',
@@ -567,9 +718,7 @@
         if (!r) return;
         switch (act) {
             case 'detail':
-                if (openDetail[id]) delete openDetail[id]; else openDetail[id] = true;
-                focusAfter = {id: id, part: 'more'};
-                render();
+                toggleDetail(id);
                 break;
             case 'up': case 'down':
                 moveSteps(id, act === 'up' ? -1 : 1, 'more');
@@ -585,6 +734,35 @@
                 break;
         }
     }
+    // a click on an entry, away from its controls and open details, shows or
+    // hides the details, as the menu item does
+    // while selecting it ticks or unticks the entry instead
+    $(document).on('click', '#hlCards .hl-row', function (e) {
+        if ($(this).is('.hl-inh-row, .hl-reach-row')) return;
+        if (selecting) {
+            var box = $(this).find('[data-select]');
+            if ($(e.target).closest('button, a, input, label, select').length || !box.length) return;
+            box.prop('checked', !box.prop('checked')).trigger('change');
+            return;
+        }
+        if ($(e.target).closest('button, a, input, label, select, .nps-detail, .hl-warn').length) return;
+        if (String(window.getSelection && window.getSelection())) return;
+        toggleDetail(Number(this.getAttribute('data-id')));
+    });
+    // Enter or Space on the focused row does the same
+    $(document).on('keydown', '#hlCards .hl-row', function (e) {
+        if (e.target !== this || (e.key !== 'Enter' && e.key !== ' ') || $(this).is('.hl-inh-row, .hl-reach-row')) return;
+        e.preventDefault();
+        var box = $(this).find('[data-select]');
+        if (selecting) { if (box.length) box.prop('checked', !box.prop('checked')).trigger('change'); return; }
+        toggleDetail(Number(this.getAttribute('data-id')));
+    });
+    $(document).on('click', '#hlCards .hl-detail-toggle', function () {
+        var id = Number(this.getAttribute('data-id'));
+        fullDetail[id] = !fullDetail[id];
+        drawDetail(id);
+        ownRow(id).find('.hl-detail-toggle').focus();
+    });
     $(document).on('click', '#hlCards .hl-more', function (e) {
         e.stopPropagation();
         openMenu(this);
@@ -658,6 +836,41 @@
         searchTimer = setTimeout(function () { query = v; page = 1; render(); }, 150);
     });
     $('#hlRefresh').on('click', function () { load(true); });
+    // the filters sit in a popover: a count badge on its button, a clear link inside
+    var $filterBtn = $('#hlFilterBtn'), $filterPop = $('#hlFilterPop');
+    function drawFilterState() {
+        var n = ['client', 'status', 'state'].filter(function (k) { return filters[k]; }).length;
+        $('#hlFilterBadge').text(n).prop('hidden', !n);
+        $('#hlFilterClear').prop('hidden', !n);
+        $filterBtn.toggleClass('hl-active', !!n);
+    }
+    function setFilterPop(open, refocus) {
+        $filterPop.prop('hidden', !open);
+        $filterBtn.attr('aria-expanded', String(open));
+        if (open) $filterPop.find('select:visible').first().focus();
+        else if (refocus) $filterBtn.focus();
+    }
+    $filterBtn.on('click', function () { setFilterPop($filterPop.prop('hidden')); });
+    $(document).on('mousedown touchstart', function (e) {
+        if (!$filterPop.prop('hidden') && !$(e.target).closest('.hl-filter-wrap').length) setFilterPop(false);
+    });
+    $('.hl-filter-wrap').on('keydown', function (e) {
+        if (e.key === 'Escape' && !$filterPop.prop('hidden')) { e.preventDefault(); e.stopPropagation(); setFilterPop(false, true); }
+    });
+    $('#hlFilters select').on('change', function () {
+        filters[this.getAttribute('data-filter')] = this.value;
+        page = 1;
+        drawFilterState();
+        render();
+    });
+    $('#hlFilterClear').on('click', function () {
+        filters = {client: '', status: '', state: ''};
+        $('#hlFilters select').val('');
+        page = 1;
+        drawFilterState();
+        render();
+        $filterBtn.focus();
+    });
 
     /* ---------- hit tester ---------- */
 
@@ -750,4 +963,5 @@
         $('#clientScope').text(' · ').append($('<span langtag="word-clientid"></span>'), document.createTextNode(' ' + new URLSearchParams(location.search).get('client_id')));
     }
     load(false);
+    live = npsAutoRefresh(liveTask, '#hlLive', {compact: true});
 })(window, jQuery);

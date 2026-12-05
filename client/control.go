@@ -14,6 +14,7 @@ import (
 	"github.com/djylb/nps/lib/clock"
 	"github.com/djylb/nps/lib/config"
 	"github.com/djylb/nps/lib/conn"
+	"github.com/djylb/nps/lib/installid"
 	"github.com/djylb/nps/lib/model"
 	"github.com/djylb/nps/lib/netaddr"
 	"github.com/djylb/timeshim"
@@ -42,6 +43,9 @@ func StartFromFile(pCtx context.Context, path string) error {
 	log.Info("config loaded", "file", path)
 
 	netaddr.SetCustomDNS(cnf.CommonConfig.DnsServer)
+	if cnf.CommonConfig.InstallID != "" {
+		installid.Configure(cnf.CommonConfig.InstallID)
+	}
 
 	clock.SetNtpServer(cnf.CommonConfig.NtpServer)
 	SetUpdateMirrors(cnf.CommonConfig.UpdateMirrors)

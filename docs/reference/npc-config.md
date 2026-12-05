@@ -39,9 +39,23 @@ auto_reconnection=true
 | `ntp_server` | 无 | NTP 服务器，覆盖 `-ntp_server` |
 | `ntp_interval` | 无 | 分钟，覆盖 `-ntp_interval` |
 | `update_mirrors` | 无 | 更新的后备下载源，写法和作用见[更新下载源](/reference/nps-cli.md?id=更新下载源)，覆盖 `-update_mirrors` |
+| `install_id` | 无 | 安装 ID 的来源，覆盖 `-install_id`，见[安装 ID](#安装-id)。网址读取的内容不能设置它 |
 | `disconnect_timeout` | 无 | 已不起作用。写了不报错，npc 报一条警告后忽略；何时判定连接失效由服务端的 `disconnect_timeout` 决定 |
 | `pprof_addr` | 无 | PProf 调试地址 `ip:port` |
 | `role` | 无 | 连接的角色，`client`、`visitor` 或 `client,visitor`，见[连接的角色](/reference/npc-launch.md?id=连接的角色) |
+
+### 安装 ID
+
+npc 为每个服务端账号算出一个稳定的安装 ID（UUID 格式），在连接时告诉服务端，服务端网页的“连接信息”里显示为“安装 ID”，用来区分同一个密钥下的不同安装。从网址读取启动内容时，也按网站各算一个，见[从网址读取](/reference/npc-launch.md?id=从网址读取)。
+
+安装 ID 由一个根密钥按用途派生：同一安装对同一服务端账号（或同一网站）总是同一个值，不同账号、不同网站拿到的值互不相关，无法据此关联，也推不出根密钥。根密钥本身从不发送。根密钥按顺序取第一个可用的：
+
+1. `install_id`（或 `-install_id`）写的值，写 `off` 时关闭，不发送安装 ID。
+2. 系统的机器标识，不需要管理员权限：Windows 的 `MachineGuid`，Linux 的 `/etc/machine-id` 或 `/var/lib/dbus/machine-id`，macOS 的 `IOPlatformUUID`，FreeBSD 的 `kern.hostuuid` 或 `/etc/hostid`。全零等无效值跳过。
+3. 状态文件 `install.key`：在用户配置目录下的 `npc` 目录（如 Linux 的 `~/.config/npc`），不可写时在 npc 程序所在目录，第一次运行时生成随机密钥写入。只读的已有文件照常读取。
+4. 以上都不可用时不发送安装 ID，不报错。
+
+因此普通用户、Windows 服务、计划任务、直接运行都能得到同一个值（前提是取到的是机器标识）。容器里不使用机器标识（同一镜像的容器常带着相同的 `/etc/machine-id`），只用状态文件，而状态文件会随容器重建丢失：请把状态目录挂载为卷，或直接写 `install_id`。同一台机器上要区分多个 npc 时，也给它们写不同的 `install_id`。
 
 ### 连接的高级设置
 

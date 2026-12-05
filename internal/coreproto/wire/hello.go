@@ -17,6 +17,10 @@ type Hello struct {
 	// LocalAddr is the IP address the client dials from; "" when it does not
 	// say. It is shown, never used to route.
 	LocalAddr string
+	// InstallID is the client's install ID for this server account, a
+	// canonical lowercase UUID string; "" when it does not say. It is shown,
+	// never trusted.
+	InstallID string
 }
 
 func clip(s string) []byte {
@@ -45,6 +49,9 @@ func AppendHello(b []byte, h *Hello) []byte {
 	}
 	if h.LocalAddr != "" {
 		b = AppendBytes(b, KeyLocalAddr, clip(h.LocalAddr))
+	}
+	if h.InstallID != "" {
+		b = AppendBytes(b, KeyInstallID, clip(h.InstallID))
 	}
 	return b
 }
@@ -76,6 +83,11 @@ func ParseHello(b []byte) (Hello, error) {
 			if a, err := netip.ParseAddr(string(f.Data)); err == nil && len(f.Data) <= MaxLabel {
 				h.LocalAddr = a.WithZone("").Unmap().String()
 			}
+		case KeyInstallID:
+			// Anything but a canonical lowercase UUID is not kept.
+			if len(f.Data) <= MaxLabel && IsInstallID(f.Data) {
+				h.InstallID = string(f.Data)
+			}
 		}
 		return nil
 	})
@@ -93,4 +105,25 @@ func (h *Hello) HasCap(c uint64) bool {
 		}
 	}
 	return false
+}
+
+// IsInstallID reports whether b is a canonical lowercase UUID string
+// (8-4-4-4-12 hex digits).
+func IsInstallID(b []byte) bool {
+	if len(b) != 36 {
+		return false
+	}
+	for i, c := range b {
+		switch i {
+		case 8, 13, 18, 23:
+			if c != '-' {
+				return false
+			}
+		default:
+			if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+				return false
+			}
+		}
+	}
+	return true
 }

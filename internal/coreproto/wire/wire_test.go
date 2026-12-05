@@ -264,3 +264,21 @@ func TestHelloLocalAddr(t *testing.T) {
 		t.Fatal("LocalAddr must not be critical")
 	}
 }
+
+// Hello keeps an install ID only as a canonical lowercase UUID.
+func TestHelloInstallID(t *testing.T) {
+	good := "0b8f2c1e-5d3a-4c7b-9e21-6f4a8d0c3b57"
+	h, err := ParseHello(AppendHello(nil, &Hello{InstallID: good}))
+	if err != nil || h.InstallID != good {
+		t.Fatalf("%+v %v", h, err)
+	}
+	for _, bad := range []string{"0B8F2C1E-5D3A-4C7B-9E21-6F4A8D0C3B57", "<b>x</b>", good + "0"} {
+		h, err = ParseHello(AppendBytes(nil, KeyInstallID, []byte(bad)))
+		if err != nil || h.InstallID != "" {
+			t.Fatalf("%q kept: %+v %v", bad, h, err)
+		}
+	}
+	if KeyInstallID.Critical() {
+		t.Fatal("KeyInstallID must be C=0")
+	}
+}

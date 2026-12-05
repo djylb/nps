@@ -59,20 +59,19 @@ type HttpProxy struct {
 
 func NewHttpProxy(store Store, bridge proxy.NetBridge, task *model.Tunnel, httpPort, httpsPort, http3Port int, httpOnlyPass string, addOrigin, allowLocalProxy bool, plans *Plans) *HttpProxy {
 	httpProxy := &HttpProxy{
-		BaseServer:            proxy.NewBaseServer(bridge, task, allowLocalProxy),
-		store:                 store,
-		HttpPort:              httpPort,
-		HttpsPort:             httpsPort,
-		Http3Port:             http3Port,
-		plans:                 plans,
-		HttpOnlyPass:          httpOnlyPass,
-		AddOrigin:             addOrigin,
-		HttpPortStr:           strconv.Itoa(httpPort),
-		HttpsPortStr:          strconv.Itoa(httpsPort),
-		Http3PortStr:          strconv.Itoa(http3Port),
-		Http3Bridge:           false,
-		ForceAutoSsl:          false,
-		ResponseHeaderTimeout: 100,
+		BaseServer:   proxy.NewBaseServer(bridge, task, allowLocalProxy),
+		store:        store,
+		HttpPort:     httpPort,
+		HttpsPort:    httpsPort,
+		Http3Port:    http3Port,
+		plans:        plans,
+		HttpOnlyPass: httpOnlyPass,
+		AddOrigin:    addOrigin,
+		HttpPortStr:  strconv.Itoa(httpPort),
+		HttpsPortStr: strconv.Itoa(httpsPort),
+		Http3PortStr: strconv.Itoa(http3Port),
+		Http3Bridge:  false,
+		ForceAutoSsl: false,
 	}
 	return httpProxy
 }

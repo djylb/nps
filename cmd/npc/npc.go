@@ -24,6 +24,7 @@ import (
 	"github.com/djylb/nps/lib/connprofile"
 	"github.com/djylb/nps/lib/crypt"
 	"github.com/djylb/nps/lib/install"
+	"github.com/djylb/nps/lib/installid"
 	"github.com/djylb/nps/lib/logevent"
 	"github.com/djylb/nps/lib/netaddr"
 	"github.com/djylb/nps/lib/runenv"
@@ -82,6 +83,7 @@ var (
 	dnsServer      = flag.String("dns_server", "8.8.8.8", "DNS server for domain lookup")
 	ntpServer      = flag.String("ntp_server", "", "NTP server for time synchronization")
 	updateMirrors  = flag.String("update_mirrors", "", "Extra download mirrors for updates, comma-separated base URLs, tried after the default sources")
+	installID      = flag.String("install_id", "", "Install ID source: empty derives it from the machine or a state file, \"off\" sends none, anything else is used as the secret")
 	ntpInterval    = flag.Int("ntp_interval", 5, "interval between NTP synchronizations (minutes)")
 	timezone       = flag.String("timezone", "", "Time zone to use for time(eg: Asia/Shanghai)")
 	genTOTP        = flag.Bool("gen2fa", false, "Generate TOTP Secret")
@@ -167,6 +169,7 @@ func main() {
 	clock.SetNtpInterval(time.Duration(*ntpInterval) * time.Minute)
 
 	client.SetUpdateMirrors(*updateMirrors)
+	installid.Configure(*installID)
 
 	// KeepAlive
 	if *keepAlive > 0 {

@@ -60,8 +60,8 @@ func WatchAccessLists(ctx context.Context, interval time.Duration) {
 // ReportGeoData logs the geodata files the access lists use, as
 // source_loaded for each file present.
 func ReportGeoData() {
-	ipFile, siteFile := acl.GeoFiles()
-	for _, f := range []struct{ name, file string }{{"geoip", ipFile}, {"geosite", siteFile}} {
+	ipFile, siteFile, asnFile := acl.GeoFiles()
+	for _, f := range []struct{ name, file string }{{"geoip", ipFile}, {"geosite", siteFile}, {"asn", asnFile}} {
 		if f.file == "" {
 			continue
 		}

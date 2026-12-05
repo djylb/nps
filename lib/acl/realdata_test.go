@@ -13,7 +13,7 @@ func TestRealGeoIP(t *testing.T) {
 		t.Skip("NPS_TEST_GEOIP not set")
 	}
 	old := geo.Files()
-	SetGeoData(path, "")
+	SetGeoData(path, "", "")
 	t.Cleanup(func() { geo.SetFiles(old) })
 
 	s, err := CompileSource(ScopeUser, DenyFirst, []string{"geoip:cn"}, nil, nil)

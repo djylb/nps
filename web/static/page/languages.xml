@@ -552,6 +552,10 @@
 		<zh-CN>本地地址</zh-CN>
 		<en-US>Local Address</en-US>
 	</lang>
+	<lang id="word-installid">
+		<zh-CN>安装 ID</zh-CN>
+		<en-US>Install ID</en-US>
+	</lang>
 	<lang id="word-add">
 		<zh-CN>新增</zh-CN>
 		<en-US>Add</en-US>
@@ -2016,12 +2020,12 @@
 		<en-US>Blacklist first: listed addresses are denied, others are allowed only if whitelisted. Whitelist first: whitelisted addresses are allowed, others unless blacklisted.</en-US>
 	</lang>
 	<lang id="info-iplistrules">
-		<zh-CN>每行一条：IP、CIDR（如 10.0.0.0/8）、IPv4 前缀通配（如 192.168.*）、geoip:cn、geoip:!cn（取反）、geoip:private，# 开头为注释。</zh-CN>
-		<en-US>One per line: IP, CIDR (e.g. 10.0.0.0/8), IPv4 prefix wildcard (e.g. 192.168.*), geoip:cn, geoip:!cn (negated), geoip:private. Lines starting with # are comments.</en-US>
+		<zh-CN>每行一条：IP、CIDR（如 10.0.0.0/8）、IPv4 前缀通配（如 192.168.*）、geoip:cn、geoip:!cn（取反）、geoip:private、asn:13335（自治系统号，asn:!13335 取反），# 开头为注释。</zh-CN>
+		<en-US>One per line: IP, CIDR (e.g. 10.0.0.0/8), IPv4 prefix wildcard (e.g. 192.168.*), geoip:cn, geoip:!cn (negated), geoip:private, asn:13335 (AS number; asn:!13335 negated). Lines starting with # are comments.</en-US>
 	</lang>
 	<lang id="info-globaliplistrules">
-		<zh-CN>每行一条：IP、CIDR、IPv4 前缀通配（如 192.168.*）、geoip:cn、geoip:!cn、geoip:private，也可用 ext-ip:文件名:代码 引用 Geo 数据目录下的其他文件，# 开头为注释。</zh-CN>
-		<en-US>One per line: IP, CIDR, IPv4 prefix wildcard (e.g. 192.168.*), geoip:cn, geoip:!cn, geoip:private, or ext-ip:file:code for another file in the geodata directory. Lines starting with # are comments.</en-US>
+		<zh-CN>每行一条：IP、CIDR、IPv4 前缀通配（如 192.168.*）、geoip:cn、geoip:!cn、geoip:private、asn:13335，也可用 ext-ip:文件名:代码 引用 Geo 数据目录下的其他文件，# 开头为注释。</zh-CN>
+		<en-US>One per line: IP, CIDR, IPv4 prefix wildcard (e.g. 192.168.*), geoip:cn, geoip:!cn, geoip:private, asn:13335, or ext-ip:file:code for another file in the geodata directory. Lines starting with # are comments.</en-US>
 	</lang>
 	<lang id="info-globaliplist">
 		<zh-CN>全局名单作用于所有进入 nps 的连接，包括本管理界面。修改前请确认不会把自己挡在外面（误操作时可编辑 conf/global.json 恢复）。</zh-CN>
@@ -2032,8 +2036,8 @@
 		<en-US>Such as&#10;1.2.3.4&#10;10.0.0.0/8&#10;192.168.*&#10;geoip:cn</en-US>
 	</lang>
 	<lang id="info-geodata">
-		<zh-CN>geoip.dat 用于 geoip: 规则，geosite.dat 用于 geosite: 规则，更新后立即生效。文件缺失时相关规则不生效。</zh-CN>
-		<en-US>geoip.dat serves geoip: rules and geosite.dat serves geosite: rules; an update takes effect at once. While a file is missing, its rules do nothing.</en-US>
+		<zh-CN>geoip.dat 用于 geoip: 规则，geosite.dat 用于 geosite: 规则，asn.csv 用于 asn: 规则，更新后立即生效。文件缺失时相关规则不生效。</zh-CN>
+		<en-US>geoip.dat serves geoip: rules, geosite.dat geosite: rules and asn.csv asn: rules; an update takes effect at once. While a file is missing, its rules do nothing.</en-US>
 	</lang>
 	<lang id="word-registeredonly">
 		<zh-CN>仅允许已登记的 IP</zh-CN>
@@ -3291,5 +3295,41 @@
 	<lang id="word-loadfail">
 		<zh-CN>加载失败</zh-CN>
 		<en-US>Failed to load</en-US>
+	</lang>
+	<lang id="info-filterclient">
+		<zh-CN>所有客户端</zh-CN>
+		<en-US>All clients</en-US>
+	</lang>
+	<lang id="info-filterstatus">
+		<zh-CN>所有连接状态</zh-CN>
+		<en-US>Any connection</en-US>
+	</lang>
+	<lang id="info-filterstate">
+		<zh-CN>所有启用状态</zh-CN>
+		<en-US>Any enabled state</en-US>
+	</lang>
+	<lang id="word-detailsall">
+		<zh-CN>显示全部</zh-CN>
+		<en-US>Show all</en-US>
+	</lang>
+	<lang id="word-detailsless">
+		<zh-CN>收起</zh-CN>
+		<en-US>Show less</en-US>
+	</lang>
+	<lang id="word-filter">
+		<zh-CN>筛选</zh-CN>
+		<en-US>Filter</en-US>
+	</lang>
+	<lang id="word-clearfilter">
+		<zh-CN>清除</zh-CN>
+		<en-US>Clear</en-US>
+	</lang>
+	<lang id="word-autorefreshon">
+		<zh-CN>自动刷新：开</zh-CN>
+		<en-US>Auto refresh: on</en-US>
+	</lang>
+	<lang id="word-autorefreshoff">
+		<zh-CN>自动刷新：关</zh-CN>
+		<en-US>Auto refresh: off</en-US>
 	</lang>
 </content>

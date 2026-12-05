@@ -938,6 +938,7 @@ func (s *serverSession) Source() netip.AddrPort { return s.t.src }
 func (s *serverSession) Carrier() string        { return s.t.carrier }
 func (s *serverSession) Agent() string          { return s.t.hello.Agent }
 func (s *serverSession) LocalAddr() string      { return s.t.hello.LocalAddr }
+func (s *serverSession) InstallID() string      { return s.t.hello.InstallID }
 func (s *serverSession) Record() string         { return s.mode.String() }
 func (s *serverSession) Since() time.Time       { return s.since }
 

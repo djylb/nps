@@ -6,7 +6,7 @@ fi
 
 # Geodata of the image replaces missing or older files; newer files from
 # nps update-geo are kept.
-for name in geoip.dat geosite.dat; do
+for name in geoip.dat geosite.dat asn.csv; do
     image_version="$(cat "/$name.version.sample" 2>/dev/null)"
     conf_version="$(cat "/conf/$name.version" 2>/dev/null)"
     if [ -f "/$name.sample" ] && { [ ! -f "/conf/$name" ] || [ "$image_version" \> "$conf_version" ]; }; then
