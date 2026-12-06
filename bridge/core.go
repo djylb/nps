@@ -65,6 +65,13 @@ func agentVersion(agent string) string {
 	return agent
 }
 
+// agentPlatform is the platform in Hello's agent, "linux/amd64" or
+// "windows/386 win7"; "" when the agent names none.
+func agentPlatform(agent string) string {
+	_, rest, _ := strings.Cut(agent, " ")
+	return rest
+}
+
 // coreOnline registers a session as the old protocol registers a connection:
 // the client's address and carrier, then joinNode, which does the presence.
 func (s *Bridge) coreOnline(cs coreapi.Session) {
@@ -72,6 +79,7 @@ func (s *Bridge) coreOnline(cs coreapi.Session) {
 	if c, err := s.store.GetClient(id); err == nil {
 		c.Lock()
 		c.Addr, c.LocalAddr, c.InstallID, c.Mode = cs.Source().Addr().Unmap().String(), cs.LocalAddr(), cs.InstallID(), cs.Carrier()
+		c.Platform = agentPlatform(cs.Agent())
 		c.Unlock()
 	}
 	uuid := coreNodeUUID(cs)

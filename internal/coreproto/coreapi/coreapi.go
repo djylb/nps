@@ -197,6 +197,10 @@ type Session interface {
 	// InjectionRejects counts the cover requests the session's shaping
 	// refused.
 	InjectionRejects() uint64
+	// DatagramDrops counts the datagrams (UDP) the session dropped before
+	// sending them, by reason under zmux's names, such as
+	// "queue_overflow"; reasons with none are left out.
+	DatagramDrops() map[string]uint64
 	Since() time.Time
 	// OpenLink opens a link to the exit, within ctx: a connection to the
 	// target, bytes for TCP, length-prefixed frames as the old protocol

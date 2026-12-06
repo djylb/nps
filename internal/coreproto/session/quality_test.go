@@ -280,3 +280,31 @@ func TestQualityUnavailable(t *testing.T) {
 // The avoidance must outlast the cooldown (see qualityAvoid): a compile-time
 // check, which fails to build when the constants are reordered.
 const _ = uint(qualityAvoid - qualityCooldown - 1)
+
+// A block is logged when its reason changes and once when it lasts
+// blockedLong; a new reason starts the wait again.
+func TestBlockWatch(t *testing.T) {
+	var w blockWatch
+	t0 := time.Unix(0, 0)
+	w.see(t0, zmux.BlockCooling, nil)
+	if w.reason != zmux.BlockCooling || !w.since.Equal(t0) || w.told {
+		t.Fatalf("after a block: %+v", w)
+	}
+	w.see(t0.Add(blockedLong-time.Second), zmux.BlockCooling, nil)
+	if w.told {
+		t.Fatal("told before blockedLong")
+	}
+	w.see(t0.Add(blockedLong), zmux.BlockCooling, nil)
+	if !w.told {
+		t.Fatal("not told at blockedLong")
+	}
+	t1 := t0.Add(2 * blockedLong)
+	w.see(t1, zmux.BlockQueueFull, nil)
+	if w.reason != zmux.BlockQueueFull || !w.since.Equal(t1) || w.told {
+		t.Fatalf("after a new reason: %+v", w)
+	}
+	w.see(t1.Add(time.Second), zmux.BlockNone, nil)
+	if w.reason != zmux.BlockNone {
+		t.Fatalf("after unblocking: %+v", w)
+	}
+}

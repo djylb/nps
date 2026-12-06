@@ -14125,6 +14125,7 @@ a.hl-host:hover {
     font-size: 12px;
 }
 .nps-kv dt {
+    flex-shrink: 0;
     font-weight: normal;
     color: var(--ui-muted);
 }
@@ -14136,6 +14137,25 @@ a.hl-host:hover {
 }
 .hl-pre {
     white-space: pre-wrap;
+}
+/* the start command of an expanded row: the command, then its buttons */
+.lg-detail {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+}
+.lg-detail-cmd {
+    display: block;
+    width: 100%;
+    padding: 6px 8px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+.lg-detail-actions {
+    display: flex;
+    gap: 6px;
 }
 .hl-link {
     padding: 0;

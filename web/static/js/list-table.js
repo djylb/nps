@@ -141,6 +141,13 @@
             if (typeof column.detail === 'function' && !column.detail(row, index)) return;
             var value = fieldValue(row, field);
             var text = typeof column.formatter === 'function' ? column.formatter.call(column, value, row, index, field) : escapeHtml(value == null ? '' : value);
+            // the detail view shows values as text: a badge of the table is
+            // kept as its words, so every row of a section reads alike
+            if (/\bbadge\b/.test(text)) {
+                var box = $('<div>').html(text);
+                box.find('.badge').removeClass(function (i, c) { return (c.match(/\bbadge(-\S+)?/g) || []).join(' '); });
+                text = box.html();
+            }
             html += '<div class="nps-kv" data-detail-column="' + escapeHtml(field) + '"><dt>' + column.title + '</dt><dd class="detail-column-value">' + text + '</dd></div>';
         });
         return html;
@@ -594,12 +601,16 @@
     });
     $(window).on('resize', function () { closeMenu(false); });
 
-    // rowActions is the option cell of a table row: an edit button (when the
-    // row has one) and the ⋯ button whose items the page's rowMenu option
-    // gives; init wires the ⋯ button.
-    function rowActions(row, editHref) {
+    // rowActions is the option cell of a table row: the links of links
+    // ({icon, label, href}, for actions used often enough to stay in view),
+    // an edit button (when the row has one) and the ⋯ button whose items the
+    // page's rowMenu option gives; init wires the ⋯ button.
+    function rowActions(row, editHref, links) {
         var id = escapeHtml(String(row.Id != null ? row.Id : ''));
         return '<div class="nps-row-actions">'
+            + (links || []).map(function (l) {
+                return '<a class="nps-icon-btn" href="' + escapeHtml(l.href) + '" langtitle="' + escapeHtml(l.label) + '"><i class="fa ' + escapeHtml(l.icon) + '" aria-hidden="true"></i><span class="sr-only" langtag="' + escapeHtml(l.label) + '"></span></a>';
+            }).join('')
             + (editHref ? '<a class="nps-icon-btn" href="' + escapeHtml(editHref) + '" langtitle="word-edit"><i class="fa fa-edit" aria-hidden="true"></i><span class="sr-only" langtag="word-edit"></span></a>' : '')
             + '<button type="button" class="nps-icon-btn nps-more" aria-haspopup="menu" aria-expanded="false" data-row="' + id + '" langtitle="word-more"><i class="fa fa-ellipsis-h" aria-hidden="true"></i><span class="sr-only" langtag="word-more"></span></button>'
             + '</div>';

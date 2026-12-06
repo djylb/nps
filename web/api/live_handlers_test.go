@@ -172,7 +172,7 @@ func TestLiveStatusAcceptsEveryClientField(t *testing.T) {
 	app := &App{Services: webservice.Services{Authz: webservice.DefaultAuthorizationService{}, Runtime: liveRuntime{},
 		Clients: liveClients{clients: map[int]*model.Client{1: client}}}}
 	fields := []string{"Version", "CanUpdate", "Speed", "TotalFlow", "Status", "IsConnect", "LastOnlineTime", "Addr", "LocalAddr",
-		"Link.Pipes", "Link.InjectRejects", "NowConn", "Link.PipeList", "ConnectionHistory", "Mode", "UploadRate", "DownloadRate",
+		"Link.Pipes", "Link.InjectRejects", "Link.DatagramDrops", "NowConn", "Link.PipeList", "ConnectionHistory", "Mode", "UploadRate", "DownloadRate",
 		"Flow.InletFlow", "Flow.ExportFlow", "ActualFlow", "FlowRemain"}
 	items, _ := json.Marshal([]map[string]any{{"id": 1, "fields": fields}})
 	c := &liveContext{actor: AdminActorWithFallback("admin", "admin"), values: map[string]string{"resource": "client", "items": string(items)}}

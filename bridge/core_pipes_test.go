@@ -17,3 +17,13 @@ func TestPipeSummary(t *testing.T) {
 		}
 	}
 }
+
+func TestDropSummary(t *testing.T) {
+	if got := dropSummary(map[string]uint64{}); got != "" {
+		t.Fatalf("no drops: %q", got)
+	}
+	got := dropSummary(map[string]uint64{"expiry": 3, "queue_overflow": 12, "codel": 3})
+	if want := "queue_overflow 12, codel 3, expiry 3"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}

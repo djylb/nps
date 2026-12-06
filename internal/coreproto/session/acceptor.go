@@ -176,8 +176,8 @@ func NewAcceptor(store Store, opts Options) (*Acceptor, error) {
 		MaxSuspended:        maxSuspended,
 		MaxPending:          maxPending,
 		MaxPendingPerSource: maxPendingPerSource,
-		SourcePrefixV4:      sourcePrefixV4,
-		SourcePrefixV6:      sourcePrefixV6,
+		SourcePrefixV4:      new(sourcePrefixV4),
+		SourcePrefixV6:      new(sourcePrefixV6),
 		Admission: &zmux.Admission{
 			Peek: 1, MaxPeek: wire.MaxPeek, FallbackOnPeekTimeout: true, Decide: a.decide,
 		},
@@ -984,6 +984,25 @@ func (s *serverSession) Pipes() []coreapi.PipeInfo {
 // InjectionRejects implements coreapi.Session: the cover requests the
 // shaping of the session refused.
 func (s *serverSession) InjectionRejects() uint64 { return s.zc.ShapingStats().Injections.Rejected }
+
+// DatagramDrops implements coreapi.Session.
+func (s *serverSession) DatagramDrops() map[string]uint64 {
+	return datagramDrops(s.zc.ConnectionStats().DatagramSendDrops)
+}
+
+// datagramDrops is d by reason, the reasons with none left out.
+func datagramDrops(d zmux.DatagramDrops) map[string]uint64 {
+	m := map[string]uint64{}
+	for name, n := range map[string]uint64{
+		"no_native_path": d.NoNativePath, "no_eligible_path": d.NoEligiblePath, "queue_overflow": d.QueueOverflow,
+		"limiter": d.Limiter, "codel": d.CoDel, "expiry": d.Expiry, "sequence_exhausted": d.SequenceExhausted, "flow_closed": d.FlowClosed,
+	} {
+		if n > 0 {
+			m[name] = n
+		}
+	}
+	return m
+}
 
 // Close implements coreapi.Session.
 func (s *serverSession) Close() error {

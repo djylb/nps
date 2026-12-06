@@ -375,6 +375,7 @@ func (k *pipeKeeper) watchQuality(ctx context.Context, sc *zmux.SessionControl, 
 	defer tick.Stop()
 	open := map[zmux.MemberID]string{} // the members of the last intent not yet reported, by label
 	seq := 0
+	var blocked blockWatch
 	for {
 		select {
 		case <-ctx.Done():
@@ -386,6 +387,7 @@ func (k *pipeKeeper) watchQuality(ctx context.Context, sc *zmux.SessionControl, 
 		if err != nil {
 			return
 		}
+		blocked.see(now, v.Reason, v.Block)
 		pending := false
 		for _, r := range v.Replacements {
 			if r.State == zmux.ReplacementPending {
@@ -446,3 +448,33 @@ func (k *pipeKeeper) logReplace(d decision, now time.Time) {
 }
 
 func pct(f float64) float64 { return float64(int64(f*1000+0.5)) / 10 }
+
+// blockedLong is how long the controller stays blocked for the same reason
+// before it is logged above debug: brief blocks, such as a pipe in flight or
+// being confirmed, are part of its work.
+const blockedLong = time.Minute
+
+// blockWatch logs why the pipe controller cannot move the session towards
+// its target (ControllerSnapshot.Reason), when that changes and once when a
+// block lasts blockedLong.
+type blockWatch struct {
+	reason zmux.BlockReason
+	since  time.Time
+	told   bool
+}
+
+func (w *blockWatch) see(now time.Time, reason zmux.BlockReason, cause error) {
+	if reason != w.reason {
+		if reason == zmux.BlockNone {
+			log.Debug("pipe controller unblocked", "was", w.reason.String(), "after", now.Sub(w.since))
+		} else {
+			log.Debug("pipe controller blocked", "reason", reason.String(), "err", cause)
+		}
+		w.reason, w.since, w.told = reason, now, false
+		return
+	}
+	if reason != zmux.BlockNone && !w.told && now.Sub(w.since) >= blockedLong {
+		w.told = true
+		log.Info("pipe controller blocked for long", "reason", reason.String(), "for", now.Sub(w.since).Round(time.Second), "err", cause)
+	}
+}

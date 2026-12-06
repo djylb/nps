@@ -283,7 +283,7 @@ func (s DefaultConfigTransferService) applyBundle(b *ConfigBundle) (result Impor
 	for _, c := range b.Clients {
 		oldID := c.Id
 		c.Id = repo.NextClientID()
-		c.Addr, c.LocalAddr, c.InstallID, c.Version, c.LastOnlineTime = "", "", "", "", ""
+		c.Addr, c.LocalAddr, c.InstallID, c.Platform, c.Version, c.LastOnlineTime = "", "", "", "", "", ""
 		c.IsConnect, c.CanUpdate, c.NoStore, c.NoDisplay = false, false, false, false
 		c.NowConn = 0
 		c.Rate, c.ConnectionHistory = nil, nil

@@ -192,11 +192,11 @@ func (s DefaultSystemService) UpdateGeoData(name string) (GeoDataStatus, error) 
 	if err != nil {
 		return s.GeoDataStatus(), err
 	}
-	res, err := install.UpdateGeoData(files, nil)
+	res := install.UpdateGeoData(files, nil)
 	if res.Changed() {
 		file.RefreshAccessLists()
 	}
-	return s.GeoDataStatus(), err
+	return s.GeoDataStatus(), res.Err()
 }
 
 // managementRegisterTTL is how long a web login registers its address.

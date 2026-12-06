@@ -60,6 +60,10 @@
     }
     window.internationalized = function () { fillTpl(); if (pg) pg.redraw(); };
     function esc(s) { return escapeHtml(s == null ? '' : s); }
+    // stored decodes a setting the form handler saved HTML-escaped, as the
+    // proxy decodes it before use, so the detail shows what takes effect
+    var decoder = document.createElement('textarea');
+    function stored(s) { decoder.innerHTML = s == null ? '' : s; return decoder.value; }
     function lang(sel) { if ($.fn.setLang) $('body').setLang(sel); }
     function normHost(h) { return String(h || '').trim().toLowerCase().replace(/\.$/, ''); }
     function calm() { return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches; }
@@ -367,10 +371,10 @@
             + (full || r.AutoSSL ? item('word-autossl', yesNo(r.AutoSSL)) : '');
         var routing = (full || r.AutoCORS ? item('word-autocors', yesNo(r.AutoCORS)) : '')
             + (full || r.CompatMode ? item('word-compatmode', yesNo(r.CompatMode)) : '')
-            + (r.HostChange ? item('word-requesthost', '<code>' + esc(r.HostChange) + '</code>') : '')
-            + (r.HeaderChange ? item('word-requestheader', '<code class="hl-pre">' + esc(r.HeaderChange) + '</code>') : '')
-            + (r.RespHeaderChange ? item('word-responseheader', '<code class="hl-pre">' + esc(r.RespHeaderChange) + '</code>') : '')
-            + (r.RedirectURL ? item('word-redirecturl', '<code>' + esc(r.RedirectURL) + '</code>') : '');
+            + (r.HostChange ? item('word-requesthost', '<code>' + esc(stored(r.HostChange)) + '</code>') : '')
+            + (r.HeaderChange ? item('word-requestheader', '<code class="hl-pre">' + esc(stored(r.HeaderChange)) + '</code>') : '')
+            + (r.RespHeaderChange ? item('word-responseheader', '<code class="hl-pre">' + esc(stored(r.RespHeaderChange)) + '</code>') : '')
+            + (r.RedirectURL ? item('word-redirecturl', '<code>' + esc(stored(r.RedirectURL)) + '</code>') : '');
         var lists = (r.BlackIpList || []).length || (r.WhiteIpList || []).length;
         var access = (full || lists ? accessListDetail(r) : (r.RegisteredOnly ? item('word-registeredonly', yesNo('yes')) : ''))
             + (c.U || c.P ? item('word-basicusername', esc(c.U)) + item('word-basicpassword', esc(c.P)) : '')

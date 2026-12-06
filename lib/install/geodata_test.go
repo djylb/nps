@@ -103,7 +103,8 @@ func TestUpdateGeoData(t *testing.T) {
 	files := []GeoFile{{Name: "geoip", Source: ipSrc, Path: path}, {Name: "asn", Source: asnSrc, Path: asnPath}}
 
 	var reported []string
-	res, err := updateGeoData(c, ep, files, func(r GeoResult) { reported = append(reported, r.File.Name) })
+	res := updateGeoData(c, ep, files, func(r GeoResult) { reported = append(reported, r.File.Name) })
+	err := res.Err()
 	if err != nil || len(res.Files) != 2 || res.Files[0].Outcome != GeoUpdated || res.Files[1].Outcome != GeoUpdated || res.Files[0].Version != "v9" {
 		t.Fatalf("updateGeoData() = (%+v, %v), want two files updated", res, err)
 	}
@@ -122,7 +123,8 @@ func TestUpdateGeoData(t *testing.T) {
 	if strings.Join(reported, " ") != "geoip asn" {
 		t.Fatalf("reported %v", reported)
 	}
-	res, err = updateGeoData(c, ep, files, nil)
+	res = updateGeoData(c, ep, files, nil)
+	err = res.Err()
 	if err != nil || res.Changed() || res.Files[1].Outcome != GeoUnchanged || downloads != 2 {
 		t.Fatalf("second updateGeoData() = (%+v, %v) after %d downloads, want nothing downloaded again", res, err, downloads)
 	}
@@ -130,7 +132,7 @@ func TestUpdateGeoData(t *testing.T) {
 	// A file that does not match the published digest is not installed.
 	bad := filepath.Join(t.TempDir(), "geoip.dat")
 	payload = []byte("tampered")
-	if _, err := updateGeoData(c, ep, []GeoFile{{Name: "geoip", Source: ipSrc, Path: bad}}, nil); err == nil {
+	if err := updateGeoData(c, ep, []GeoFile{{Name: "geoip", Source: ipSrc, Path: bad}}, nil).Err(); err == nil {
 		t.Fatal("updateGeoData(wrong content) error = nil, want a digest error")
 	}
 	if _, err := os.Stat(bad); err == nil {

@@ -23,6 +23,7 @@ func (s *Bridge) ClientLink(id int) *model.ClientLink {
 	var carriers, records []string
 	var list []model.PipeStat
 	var rejects uint64
+	drops := map[string]uint64{}
 	found := false
 	for _, node := range v.(*Client).nodeList() {
 		if cs := node.coreSession(); cs != nil {
@@ -32,6 +33,9 @@ func (s *Bridge) ClientLink(id int) *model.ClientLink {
 				list = append(list, pipeStat(p))
 			}
 			rejects += cs.InjectionRejects()
+			for r, n := range cs.DatagramDrops() {
+				drops[r] += n
+			}
 			if r := cs.Record(); !slices.Contains(records, r) {
 				records = append(records, r)
 			}
@@ -41,7 +45,24 @@ func (s *Bridge) ClientLink(id int) *model.ClientLink {
 		return nil
 	}
 	slices.Sort(records)
-	return &model.ClientLink{Pipes: pipeSummary(carriers), PipeList: list, Records: records, InjectRejects: rejects}
+	return &model.ClientLink{Pipes: pipeSummary(carriers), PipeList: list, Records: records, InjectRejects: rejects, DatagramDrops: dropSummary(drops)}
+}
+
+// dropSummary lists drops by reason: "queue_overflow 12, expiry 3", the
+// most first, ties by name; "" when there are none.
+func dropSummary(drops map[string]uint64) string {
+	names := make([]string, 0, len(drops))
+	for r := range drops {
+		names = append(names, r)
+	}
+	slices.SortFunc(names, func(a, b string) int {
+		return cmp.Or(cmp.Compare(drops[b], drops[a]), cmp.Compare(a, b))
+	})
+	parts := make([]string, len(names))
+	for i, r := range names {
+		parts[i] = fmt.Sprintf("%s %d", r, drops[r])
+	}
+	return strings.Join(parts, ", ")
 }
 
 // pipeStat is p for the web pages: -1 for a loss or peer rate not known.

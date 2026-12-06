@@ -61,7 +61,6 @@
         var subject = [listText('scheme-' + row.Mode.toLowerCase(), row.Mode), row.Remark, row.Port ? ':' + row.Port : ''].filter(Boolean).join(' · ');
         return {
             items: [
-                row.Mode == 'secret' && {icon: 'fa-terminal', label: 'word-startcommand', href: '{{.web_base_url}}/index/launch?id=' + row.Id},
                 {icon: 'fa-eraser', label: 'word-clearflow', act: 'clear'},
                 '-',
                 {icon: 'fa-trash', label: 'word-delete', act: 'delete', danger: true}
@@ -573,7 +572,8 @@
                 halign: 'center',
                 visible: true, //false表示不显示
                 formatter: function (value, row) {
-                    return npsList.rowActions(row, row.Mode ? '{{.web_base_url}}/index/edit?id=' + row.Id : '')
+                    var links = row.Mode == 'secret' ? [{icon: 'fa-terminal', label: 'word-startcommand', href: '{{.web_base_url}}/index/launch?id=' + row.Id}] : [];
+                    return npsList.rowActions(row, row.Mode ? '{{.web_base_url}}/index/edit?id=' + row.Id : '', links)
                 }
             }
         ].filter(scopedColumn){{ end }}

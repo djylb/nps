@@ -552,6 +552,10 @@
 		<zh-CN>本地地址</zh-CN>
 		<en-US>Local Address</en-US>
 	</lang>
+	<lang id="word-platform">
+		<zh-CN>平台</zh-CN>
+		<en-US>Platform</en-US>
+	</lang>
 	<lang id="word-installid">
 		<zh-CN>安装 ID</zh-CN>
 		<en-US>Install ID</en-US>
@@ -795,6 +799,10 @@
 	<lang id="word-pipeidle">
 		<zh-CN>空闲</zh-CN>
 		<en-US>Idle</en-US>
+	</lang>
+	<lang id="word-datagramdrops">
+		<zh-CN>UDP 发送丢弃</zh-CN>
+		<en-US>UDP Send Drops</en-US>
 	</lang>
 	<lang id="word-injectrejects">
 		<zh-CN>覆盖请求拒绝数</zh-CN>

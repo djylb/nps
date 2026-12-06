@@ -403,6 +403,9 @@ type ClientLink struct {
 	// InjectRejects counts the cover requests the shaping of the sessions
 	// refused.
 	InjectRejects uint64 `json:",omitempty"`
+	// DatagramDrops lists the datagrams (UDP) the sessions dropped before
+	// sending them, by reason: "queue_overflow 12, expiry 3"; "" when none.
+	DatagramDrops string `json:",omitempty"`
 }
 
 // PipeStat is one pipe of a client's sessions for the web pages.
@@ -573,8 +576,11 @@ type Client struct {
 	// InstallID is the install ID npc last sent in Hello for this account: a
 	// lowercase UUID string, shown and never trusted.
 	InstallID string `json:",omitempty"`
-	Remark    string // remark
-	Status    bool   // allowed to connect
+	// Platform is the system, architecture and build variant npc last sent
+	// in Hello: "windows/amd64", "windows/386 win7"; "" for the old protocol.
+	Platform string `json:",omitempty"`
+	Remark   string // remark
+	Status   bool   // allowed to connect
 	// LaunchForm is the start command form the web page saved, opaque to the
 	// server; it holds no vkey.
 	LaunchForm string `json:",omitempty"`

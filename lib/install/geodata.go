@@ -129,9 +129,20 @@ type GeoUpdate struct {
 	Files []GeoResult
 }
 
+// Err joins the errors of the files that failed; nil when none did.
+func (u GeoUpdate) Err() error {
+	var errs []error
+	for _, r := range u.Files {
+		if r.Outcome == GeoFailed {
+			errs = append(errs, fmt.Errorf("update %s: %w", r.File.Name, r.Err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // Changed reports whether any file was replaced.
-func (u *GeoUpdate) Changed() bool {
-	return u != nil && slices.ContainsFunc(u.Files, func(r GeoResult) bool { return r.Outcome == GeoUpdated })
+func (u GeoUpdate) Changed() bool {
+	return slices.ContainsFunc(u.Files, func(r GeoResult) bool { return r.Outcome == GeoUpdated })
 }
 
 // GeoStatus describes a geodata file on disk.
@@ -188,16 +199,16 @@ func GeoDataVersion(path string) string {
 // content already matches the release is left alone. Each file is checked
 // against its SHA-256 digest and replaced atomically, on its own: one that
 // fails leaves the others updated. done, if set, is called with the result
-// of each file as soon as it is known. The error joins those of the files.
-func UpdateGeoData(files []GeoFile, done func(GeoResult)) (*GeoUpdate, error) {
+// of each file as soon as it is known; Err of the result joins the errors
+// of the files.
+func UpdateGeoData(files []GeoFile, done func(GeoResult)) GeoUpdate {
 	return updateGeoData(newHTTPClient(), releasesrc.Endpoints{}, files, done)
 }
 
 // updateGeoData is UpdateGeoData over the release site ep, with client c.
 // The mirrors of ep are replaced by those of each file's source.
-func updateGeoData(c *http.Client, ep releasesrc.Endpoints, files []GeoFile, done func(GeoResult)) (*GeoUpdate, error) {
-	res := &GeoUpdate{}
-	var errs []error
+func updateGeoData(c *http.Client, ep releasesrc.Endpoints, files []GeoFile, done func(GeoResult)) GeoUpdate {
+	var res GeoUpdate
 	sources := map[string]*releasesrc.Source{}
 	for _, f := range files {
 		r := GeoResult{File: f}
@@ -208,14 +219,13 @@ func updateGeoData(c *http.Client, ep releasesrc.Endpoints, files []GeoFile, don
 		if err != nil {
 			r = GeoResult{File: f, Outcome: GeoFailed, Version: GeoDataVersion(f.Path), Err: err}
 			slogx.Emit(context.Background(), geoLog, &logevent.SourceFailed, "name", f.Name, "file", f.Path, "reason", "update_failed", "err", err)
-			errs = append(errs, fmt.Errorf("update %s: %w", f.Name, err))
 		}
 		res.Files = append(res.Files, r)
 		if done != nil {
 			done(r)
 		}
 	}
-	return res, errors.Join(errs...)
+	return res
 }
 
 // geoReleaseSource returns the release source of s, shared through sources

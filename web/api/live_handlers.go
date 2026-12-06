@@ -25,7 +25,7 @@ func (a *App) LiveStatus(c Context) {
 		c.RespondJSON(http.StatusForbidden, map[string]string{"error": "forbidden"})
 		return
 	}
-	allowed := map[string]bool{"Speed": true, "UploadRate": true, "DownloadRate": true, "Flow.InletFlow": true, "Flow.ExportFlow": true, "Flow.DirectIn": kind == "tunnel", "Flow.DirectOut": kind == "tunnel", "TotalFlow": true, "ActualFlow": true, "FlowRemain": true, "NowConn": true, "Client.IsConnect": kind != "client", "IsConnect": kind == "client", "Status": kind != "host", "RunStatus": kind == "tunnel", "IsClose": kind == "host", "ConnectionHistory": kind == "client", "Link.Pipes": kind == "client", "Link.PipeList": kind == "client", "Link.InjectRejects": kind == "client", "LastOnlineTime": kind == "client", "Version": kind == "client", "CanUpdate": kind == "client", "Mode": kind == "client", "Addr": kind == "client", "LocalAddr": kind == "client", "InstallID": kind == "client"}
+	allowed := map[string]bool{"Speed": true, "UploadRate": true, "DownloadRate": true, "Flow.InletFlow": true, "Flow.ExportFlow": true, "Flow.DirectIn": kind == "tunnel", "Flow.DirectOut": kind == "tunnel", "TotalFlow": true, "ActualFlow": true, "FlowRemain": true, "NowConn": true, "Client.IsConnect": kind != "client", "IsConnect": kind == "client", "Status": kind != "host", "RunStatus": kind == "tunnel", "IsClose": kind == "host", "ConnectionHistory": kind == "client", "Link.Pipes": kind == "client", "Link.PipeList": kind == "client", "Link.InjectRejects": kind == "client", "Link.DatagramDrops": kind == "client", "LastOnlineTime": kind == "client", "Version": kind == "client", "CanUpdate": kind == "client", "Mode": kind == "client", "Addr": kind == "client", "LocalAddr": kind == "client", "InstallID": kind == "client", "Platform": kind == "client"}
 	type item struct {
 		ID     int      `json:"id"`
 		Fields []string `json:"fields"`
@@ -169,12 +169,13 @@ func (a *App) LiveStatus(c Context) {
 				row[f] = rt.TunnelRunning(id)
 			case "IsConnect", "Client.IsConnect":
 				row[f] = rt.ClientConnected(client.Id)
-			case "Version", "CanUpdate", "Mode", "Addr", "LocalAddr", "InstallID":
+			case "Version", "CanUpdate", "Mode", "Addr", "LocalAddr", "InstallID", "Platform":
 				// what the bridge knows now, as the client list shows it
 				if !stateRead {
 					rt.RefreshClientState(client)
 					stateRead = true
 				}
+				client.RLock()
 				switch f {
 				case "Version":
 					row[f] = client.Version
@@ -186,14 +187,17 @@ func (a *App) LiveStatus(c Context) {
 					row[f] = client.Addr
 				case "InstallID":
 					row[f] = client.InstallID
+				case "Platform":
+					row[f] = client.Platform
 				default:
 					row[f] = client.LocalAddr
 				}
+				client.RUnlock()
 			case "LastOnlineTime":
 				row[f] = client.LastSeenTime()
 			case "ConnectionHistory":
 				row[f] = history
-			case "Link.Pipes", "Link.PipeList", "Link.InjectRejects":
+			case "Link.Pipes", "Link.PipeList", "Link.InjectRejects", "Link.DatagramDrops":
 				if !linkRead {
 					link, linkRead = rt.ClientLink(client.Id), true
 				}
@@ -207,6 +211,11 @@ func (a *App) LiveStatus(c Context) {
 					row[f] = uint64(0)
 					if link != nil {
 						row[f] = link.InjectRejects
+					}
+				case f == "Link.DatagramDrops":
+					row[f] = ""
+					if link != nil {
+						row[f] = link.DatagramDrops
 					}
 				case link != nil:
 					row[f] = link.PipeList

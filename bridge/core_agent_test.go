@@ -10,3 +10,13 @@ func TestAgentVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentPlatform(t *testing.T) {
+	for a, want := range map[string]string{
+		"npc/0.35.8 windows/amd64": "windows/amd64", "npc/0.35.8 windows/386 win7": "windows/386 win7", "npc/0.35.8": "",
+	} {
+		if p := agentPlatform(a); p != want {
+			t.Errorf("%q: %q, want %q", a, p, want)
+		}
+	}
+}

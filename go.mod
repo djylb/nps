@@ -9,21 +9,21 @@ require (
 	github.com/caddyserver/certmagic v0.25.6
 	github.com/dchest/captcha v1.1.0
 	github.com/djylb/byterate v0.0.0-20261127182752-d970e7688533
-	github.com/djylb/cfgfile v0.0.0-20261205071957-6a80af72b79f
-	github.com/djylb/compress v0.0.0-20261205071951-98df8aa6347f
-	github.com/djylb/compress/snappy v0.0.0-20261205071951-98df8aa6347f
-	github.com/djylb/compress/zstd v0.0.0-20261205071951-98df8aa6347f
-	github.com/djylb/geomatch v0.0.0-20261205102354-ccacb93be766
+	github.com/djylb/cfgfile v0.0.0-20261205173758-6a2d679695ea
+	github.com/djylb/compress v0.0.0-20261206040140-d81f54fc1d11
+	github.com/djylb/compress/snappy v0.0.0-20261206040140-d81f54fc1d11
+	github.com/djylb/compress/zstd v0.0.0-20261206040140-d81f54fc1d11
+	github.com/djylb/geomatch v0.0.0-20261205104401-64ca04807520
 	github.com/djylb/guard v0.0.0-20261128125011-2f7a83fe12e8
-	github.com/djylb/holepunch v0.0.0-20261205095115-684e91f57925
-	github.com/djylb/lifecycle v0.0.0-20261205061916-fa30d6065cf3
-	github.com/djylb/netx v0.0.0-20261205071955-360d95249533
-	github.com/djylb/portmux v0.0.0-20261205072231-63aa2753fd48
-	github.com/djylb/selfupdate v0.0.0-20261205075400-185834e44b81
-	github.com/djylb/shapebundle v0.0.0-20261205095348-09f1cecaae92
+	github.com/djylb/holepunch v0.0.0-20261206062914-183511c7b0af
+	github.com/djylb/lifecycle v0.0.0-20261205173731-3e5a5bb8d906
+	github.com/djylb/netx v0.0.0-20261205231126-5f374556b2b9
+	github.com/djylb/portmux v0.0.0-20261205231214-8533d617acef
+	github.com/djylb/selfupdate v0.0.0-20261205173835-f86a7a77dbc9
+	github.com/djylb/shapebundle v0.0.0-20261206090306-c872accf02d4
 	github.com/djylb/slogx v0.0.0-20261128124918-eb418b212eac
-	github.com/djylb/timeshim v0.0.0-20261129010139-fb420a78a208
-	github.com/djylb/upstream v0.0.0-20261129064626-d8bd075e449e
+	github.com/djylb/timeshim v0.0.0-20261205172209-dd4a81d840f3
+	github.com/djylb/upstream v0.0.0-20261206072448-19a9e51ed1d7
 	github.com/gin-gonic/gin v1.12.0
 	github.com/go-viper/encoding/ini v0.1.1
 	github.com/golang/snappy v1.0.0
@@ -36,15 +36,16 @@ require (
 	github.com/spf13/pflag v1.1.0
 	github.com/spf13/viper v1.21.0
 	github.com/xtaci/kcp-go/v5 v5.7.11
-	github.com/zmuxio/zmux-go v1.6.8
-	github.com/zmuxio/zmux-go/seal v1.6.8
-	github.com/zmuxio/zmux-go/zmuxquic v1.6.8
-	github.com/zmuxio/zmux-go/zmuxws v1.6.8
+	github.com/zmuxio/zmux-go v1.6.9
+	github.com/zmuxio/zmux-go/seal v1.6.9
+	github.com/zmuxio/zmux-go/zmuxquic v1.6.9
+	github.com/zmuxio/zmux-go/zmuxws v1.6.9
 	go.uber.org/zap v1.28.0
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/crypto v0.60.0
 	golang.org/x/crypto/x509roots/fallback v0.0.0-20261204221139-988db5b9fb6e
 	golang.org/x/net v0.63.0
+	golang.org/x/sys v0.50.0
 )
 
 require (
@@ -53,7 +54,7 @@ require (
 	github.com/bytedance/sonic/loader v0.5.3 // indirect
 	github.com/caddyserver/zerossl v0.1.6 // indirect
 	github.com/cloudwego/base64x v0.1.7 // indirect
-	github.com/djylb/netmon v0.0.0-20261205092511-f750cfaa8e52 // indirect
+	github.com/djylb/netmon v0.0.0-20261206062304-de0089b4e811 // indirect
 	github.com/ebitengine/purego v0.11.3 // indirect
 	github.com/emmansun/gmsm v0.45.5 // indirect
 	github.com/fsnotify/fsnotify v1.10.1 // indirect
@@ -100,7 +101,6 @@ require (
 	go.uber.org/multierr v1.11.0 // indirect
 	go.uber.org/zap/exp v0.3.0 // indirect
 	golang.org/x/arch v0.33.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/ini.v1 v1.68.0 // indirect

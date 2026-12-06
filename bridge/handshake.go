@@ -100,7 +100,7 @@ func (s *Bridge) CliProcess(c *conn.Conn, tunnelType string) {
 			// Several connections of one client may shake hands at once.
 			client.Lock()
 			client.Addr, client.LocalAddr, client.Mode = netaddr.Host(c.RemoteAddr().String()), res.LocalIP.String(), mode
-			client.InstallID = "" // the old protocol sends none
+			client.InstallID, client.Platform = "", "" // the old protocol sends neither
 			client.Unlock()
 		}
 	}

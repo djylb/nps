@@ -54,7 +54,7 @@ func geoUpdate(out io.Writer, files []install.GeoFile, names []string) int {
 		return 2
 	}
 	_, _ = fmt.Fprintf(out, "Checking %s ...\n", geoNameList(picked))
-	res, err := install.UpdateGeoData(picked, func(r install.GeoResult) {
+	res := install.UpdateGeoData(picked, func(r install.GeoResult) {
 		var what string
 		switch r.Outcome {
 		case install.GeoUpdated:
@@ -71,7 +71,7 @@ func geoUpdate(out io.Writer, files []install.GeoFile, names []string) int {
 	if res.Changed() {
 		_, _ = fmt.Fprintln(out, "A running nps applies the new data within a minute.")
 	}
-	if err != nil {
+	if res.Err() != nil {
 		return 1
 	}
 	return 0

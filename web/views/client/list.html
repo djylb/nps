@@ -119,10 +119,12 @@
                 + item('word-lastonlinetime', npsLiveValue('LastOnlineTime', row.LastOnlineTime))
                 + item('word-address', '<span role="button" tabindex="0" style="cursor:pointer" onclick="oCopy(this)">' + npsLiveValue('Addr', escapeHtml(row.Addr || '—')) + '</span>')
                 + item('word-localaddress', '<span role="button" tabindex="0" style="cursor:pointer" onclick="oCopy(this)">' + npsLiveValue('LocalAddr', escapeHtml(row.LocalAddr || '—')) + '</span>')
+                + item('word-platform', npsLiveValue('Platform', escapeHtml(row.Platform || '—')))
                 + item('word-installid', '<span role="button" tabindex="0" style="cursor:pointer" onclick="oCopy(this)">' + npsLiveValue('InstallID', escapeHtml(row.InstallID || '—')) + '</span>')
                 + (row.Link ? item('word-pipes', npsLiveValue('Link.Pipes', escapeHtml(row.Link.Pipes || '—')))
                     + item('word-schedulerup', '<span langtag="' + schedulerUpTag(row.Cnf && row.Cnf.SchedulerUp) + '"></span>')
-                    + item('word-injectrejects', npsLiveValue('Link.InjectRejects', row.Link.InjectRejects || 0)) : '')
+                    + item('word-injectrejects', npsLiveValue('Link.InjectRejects', row.Link.InjectRejects || 0))
+                    + item('word-datagramdrops', npsLiveValue('Link.DatagramDrops', escapeHtml(row.Link.DatagramDrops || '0'))) : '')
             var links = (row.Link ? '<div data-live-field="Link.PipeList">' + npsPipesHTML(row.Link.PipeList) + '</div>' : '')
                 + '<div data-live-field="ConnectionHistory">' + npsHistoryHTML(row.ConnectionHistory) + '</div>'
             var account = ''

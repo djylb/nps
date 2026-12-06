@@ -291,8 +291,11 @@
     // detail is the command of a list row: the default, until fill has the saved form.
     function detail(base, kind, row) {
         var ctx = rowContext(base, kind, row);
-        return '<code tabindex="0" data-launch-cmd="1" onclick="oCopy(this)">' + esc(outputs(defaultForm(ctx), ctx).one) + '</code>&emsp;'
-            + '<a class="btn btn-outline btn-primary btn-xs" href="' + esc(base.base) + '/' + pathOf(kind) + '/launch?id=' + row.Id + '"><i class="fa fa-edit" aria-hidden="true"></i> <span langtag="lg-edit"></span></a>';
+        return '<div class="lg-detail"><code class="lg-detail-cmd" tabindex="0" data-launch-cmd="1" onclick="oCopy(this)">' + esc(outputs(defaultForm(ctx), ctx).one) + '</code>'
+            + '<div class="lg-detail-actions">'
+            + '<button type="button" class="btn btn-outline btn-primary btn-xs" onclick="oCopy($(this).closest(\'.lg-detail\').find(\'[data-launch-cmd]\')[0])"><span langtag="lg-copy"></span></button>'
+            + '<a class="btn btn-outline btn-primary btn-xs" href="' + esc(base.base) + '/' + pathOf(kind) + '/launch?id=' + row.Id + '"><span langtag="lg-edit"></span></a>'
+            + '</div></div>';
     }
 
     function fill(base, kind, row, $el) {
