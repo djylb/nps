@@ -122,7 +122,8 @@
                 + item('word-platform', npsLiveValue('Platform', escapeHtml(row.Platform || '—')))
                 + item('word-installid', '<span role="button" tabindex="0" style="cursor:pointer" onclick="oCopy(this)">' + npsLiveValue('InstallID', escapeHtml(row.InstallID || '—')) + '</span>')
                 + (row.Link ? item('word-pipes', npsLiveValue('Link.Pipes', escapeHtml(row.Link.Pipes || '—')))
-                    + item('word-schedulerup', '<span langtag="' + schedulerUpTag(row.Cnf && row.Cnf.SchedulerUp) + '"></span>')
+                    + schedulerItem('word-schedulerup', row, row.Cnf && row.Cnf.SchedulerUp)
+                    + schedulerItem('word-schedulerdown', row, row.Cnf && row.Cnf.SchedulerDown)
                     + item('word-injectrejects', npsLiveValue('Link.InjectRejects', row.Link.InjectRejects || 0))
                     + item('word-datagramdrops', npsLiveValue('Link.DatagramDrops', escapeHtml(row.Link.DatagramDrops || '0'))) : '')
             var links = (row.Link ? '<div data-live-field="Link.PipeList">' + npsPipesHTML(row.Link.PipeList) + '</div>' : '')
@@ -534,12 +535,17 @@
     initListBatch('client', '{{.web_base_url}}');
     {{end}}
 
-    // schedulerUpTag names the uplink scheduler the server tells npc; empty
-    // tells nothing and npc keeps its own setting.
-    function schedulerUpTag(name) {
-        const tags = {affinity: 'word-sched-affinity', session_affinity: 'word-sched-session-affinity', spread_eta: 'word-sched-spread-eta',
+    // schedulerItem shows the scheduler called name under label, only when it
+    // is set off its default and the client has more than one pipe to
+    // schedule over.
+    function schedulerItem(label, row, name) {
+        const tags = {session_affinity: 'word-sched-session-affinity', spread_eta: 'word-sched-spread-eta',
             spread_round_robin: 'word-sched-spread-round-robin', spread_rate_weighted: 'word-sched-spread-rate-weighted'};
-        return tags[name] || 'word-schedulerclient';
+        const pipes = row.Link && row.Link.PipeList ? row.Link.PipeList.filter(function (p) { return !p.Standby; }).length : 0;
+        if (!tags[name] || pipes < 2) {
+            return '';
+        }
+        return detailItem(label, '<span langtag="' + tags[name] + '"></span>');
     }
 
     function pingClient(el, id) {
